@@ -293,6 +293,11 @@ const libretro::SystemAvInfo& LibretroCore::GetAvInfo() const
     return m_avInfo;
 }
 
+const std::wstring& LibretroCore::GetLoadedCorePath() const
+{
+    return m_dllPath;
+}
+
 const std::wstring& LibretroCore::GetLoadedRomPath() const
 {
     return m_romPath;

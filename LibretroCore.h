@@ -44,6 +44,7 @@ public:
     bool IsGameLoaded() const;
     const CoreMetadata& GetMetadata() const;
     const libretro::SystemAvInfo& GetAvInfo() const;
+    const std::wstring& GetLoadedCorePath() const;
     const std::wstring& GetLoadedRomPath() const;
     double GetTargetFps() const;
 

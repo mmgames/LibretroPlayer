@@ -27,6 +27,15 @@ namespace
     constexpr int kMaxLoadString = 100;
     constexpr int kDefaultClientWidth = 640;
     constexpr int kDefaultClientHeight = 480;
+    constexpr const WCHAR* kSettingsSectionRecent = L"Recent";
+    constexpr const WCHAR* kSettingsKeyCorePath = L"CorePath";
+    constexpr const WCHAR* kSettingsKeyRomPath = L"RomPath";
+
+    struct SessionSettings
+    {
+        std::wstring corePath;
+        std::wstring romPath;
+    };
 
     struct AppContext
     {
@@ -54,6 +63,56 @@ namespace
         size_t pos = path.find_last_of(L"\\/");
         if (pos == std::wstring::npos) return path;
         return path.substr(pos + 1);
+    }
+
+    std::wstring GetSettingsFilePath()
+    {
+        WCHAR modulePath[MAX_PATH * 4]{};
+        DWORD length = GetModuleFileNameW(nullptr, modulePath, static_cast<DWORD>(sizeof(modulePath) / sizeof(modulePath[0])));
+        if (length == 0) return L"LibretroPlayer.ini";
+
+        std::wstring fullPath(modulePath, length);
+        size_t pos = fullPath.find_last_of(L"\\/");
+        if (pos == std::wstring::npos) return L"LibretroPlayer.ini";
+        return fullPath.substr(0, pos + 1) + L"LibretroPlayer.ini";
+    }
+
+    bool FileExists(const std::wstring& path)
+    {
+        if (path.empty()) return false;
+        DWORD attrs = GetFileAttributesW(path.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES) return false;
+        if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
+        return true;
+    }
+
+    SessionSettings LoadSessionSettings()
+    {
+        SessionSettings settings;
+        std::wstring iniPath = GetSettingsFilePath();
+        WCHAR buffer[MAX_PATH * 4]{};
+        constexpr DWORD bufferChars = static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0]));
+
+        DWORD coreLen = GetPrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyCorePath, L"", buffer, bufferChars, iniPath.c_str());
+        if (coreLen > 0)
+        {
+            settings.corePath.assign(buffer, coreLen);
+        }
+
+        DWORD romLen = GetPrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyRomPath, L"", buffer, bufferChars, iniPath.c_str());
+        if (romLen > 0)
+        {
+            settings.romPath.assign(buffer, romLen);
+        }
+
+        return settings;
+    }
+
+    void SaveSessionSettings(const SessionSettings& settings)
+    {
+        std::wstring iniPath = GetSettingsFilePath();
+        WritePrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyCorePath, settings.corePath.c_str(), iniPath.c_str());
+        WritePrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyRomPath, settings.romPath.c_str(), iniPath.c_str());
     }
 
     std::wstring BuildIdleStatusText()
@@ -240,7 +299,7 @@ namespace
         return ext == L".dll";
     }
 
-    bool LoadCoreFromPath(const std::wstring& dllPath)
+    bool LoadCoreFromPath(const std::wstring& dllPath, bool showErrorDialog, bool saveSettings)
     {
         g_app.isPaused = false;
         g_app.input.ClearAll();
@@ -249,7 +308,16 @@ namespace
         bool loaded = g_app.core.LoadCore(dllPath, errorMessage);
         if (!loaded)
         {
-            MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"コア読み込みエラー", MB_OK | MB_ICONERROR);
+            if (showErrorDialog)
+            {
+                MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"コア読み込みエラー", MB_OK | MB_ICONERROR);
+            }
+        }
+        else if (saveSettings)
+        {
+            SessionSettings settings;
+            settings.corePath = dllPath;
+            SaveSessionSettings(settings);
         }
 
         UpdateWindowTitle();
@@ -258,7 +326,7 @@ namespace
         return loaded;
     }
 
-    bool LoadRomFromPath(const std::wstring& romPath)
+    bool LoadRomFromPath(const std::wstring& romPath, bool showErrorDialog, bool saveSettings)
     {
         g_app.isPaused = false;
         g_app.input.ClearAll();
@@ -267,11 +335,21 @@ namespace
         bool loaded = g_app.core.LoadGame(romPath, errorMessage);
         if (!loaded)
         {
-            MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"ROM 読み込みエラー", MB_OK | MB_ICONERROR);
+            if (showErrorDialog)
+            {
+                MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"ROM 読み込みエラー", MB_OK | MB_ICONERROR);
+            }
         }
         else
         {
             ResetFrameTimer();
+            if (saveSettings)
+            {
+                SessionSettings settings;
+                settings.corePath = g_app.core.GetLoadedCorePath();
+                settings.romPath = romPath;
+                SaveSessionSettings(settings);
+            }
         }
 
         UpdateWindowTitle();
@@ -280,13 +358,23 @@ namespace
         return loaded;
     }
 
+    void RestoreLastSession()
+    {
+        SessionSettings settings = LoadSessionSettings();
+        if (!FileExists(settings.corePath)) return;
+        if (!LoadCoreFromPath(settings.corePath, false, false)) return;
+
+        if (!FileExists(settings.romPath)) return;
+        LoadRomFromPath(settings.romPath, false, false);
+    }
+
     void HandleLoadCore()
     {
         const WCHAR coreFilter[] = L"Libretro コア (*.dll)\0*.dll\0すべてのファイル (*.*)\0*.*\0\0";
         std::wstring dllPath;
         if (!ShowOpenFileDialog(g_app.mainWindow, L"Libretro コア DLL を選択", coreFilter, dllPath)) return;
 
-        LoadCoreFromPath(dllPath);
+        LoadCoreFromPath(dllPath, true, true);
     }
 
     void HandleLoadRom()
@@ -297,7 +385,7 @@ namespace
         std::wstring romPath;
         if (!ShowOpenFileDialog(g_app.mainWindow, L"ROM イメージを選択", romFilter.data(), romPath)) return;
 
-        LoadRomFromPath(romPath);
+        LoadRomFromPath(romPath, true, true);
     }
 
     void HandleDropFiles(HDROP hDrop)
@@ -339,12 +427,12 @@ namespace
 
         if (!dllPath.empty())
         {
-            if (!LoadCoreFromPath(dllPath)) return;
+            if (!LoadCoreFromPath(dllPath, true, true)) return;
         }
 
         if (!romPath.empty())
         {
-            LoadRomFromPath(romPath);
+            LoadRomFromPath(romPath, true, true);
         }
     }
 
@@ -479,6 +567,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         }
         return FALSE;
     }
+
+    RestoreLastSession();
 
     HACCEL hAccelTable = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDC_LIBRETROPLAYER));
     MSG msg{};

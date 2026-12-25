@@ -6,8 +6,10 @@
 #include "LibretroPlayer.h"
 
 #include <commdlg.h>
+#include <cwctype>
 #include <mmsystem.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,7 @@
 #include "VideoRenderer.h"
 
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "winmm.lib")
 
 namespace
@@ -224,17 +227,27 @@ namespace
         return true;
     }
 
-    void HandleLoadCore()
+    bool HasDllExtension(const std::wstring& path)
     {
-        const WCHAR coreFilter[] = L"Libretro コア (*.dll)\0*.dll\0すべてのファイル (*.*)\0*.*\0\0";
-        std::wstring dllPath;
-        if (!ShowOpenFileDialog(g_app.mainWindow, L"Libretro コア DLL を選択", coreFilter, dllPath)) return;
+        size_t dotPos = path.find_last_of(L'.');
+        if (dotPos == std::wstring::npos) return false;
 
+        std::wstring ext = path.substr(dotPos);
+        for (size_t i = 0; i < ext.size(); ++i)
+        {
+            ext[i] = static_cast<WCHAR>(std::towlower(ext[i]));
+        }
+        return ext == L".dll";
+    }
+
+    bool LoadCoreFromPath(const std::wstring& dllPath)
+    {
         g_app.isPaused = false;
         g_app.input.ClearAll();
 
         std::wstring errorMessage;
-        if (!g_app.core.LoadCore(dllPath, errorMessage))
+        bool loaded = g_app.core.LoadCore(dllPath, errorMessage);
+        if (!loaded)
         {
             MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"コア読み込みエラー", MB_OK | MB_ICONERROR);
         }
@@ -242,21 +255,17 @@ namespace
         UpdateWindowTitle();
         UpdateMenuState();
         InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+        return loaded;
     }
 
-    void HandleLoadRom()
+    bool LoadRomFromPath(const std::wstring& romPath)
     {
-        if (!g_app.core.IsCoreLoaded()) return;
-
-        std::vector<WCHAR> romFilter = BuildRomFilter(g_app.core.GetMetadata().validExtensions);
-        std::wstring romPath;
-        if (!ShowOpenFileDialog(g_app.mainWindow, L"ROM イメージを選択", romFilter.data(), romPath)) return;
-
         g_app.isPaused = false;
         g_app.input.ClearAll();
 
         std::wstring errorMessage;
-        if (!g_app.core.LoadGame(romPath, errorMessage))
+        bool loaded = g_app.core.LoadGame(romPath, errorMessage);
+        if (!loaded)
         {
             MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"ROM 読み込みエラー", MB_OK | MB_ICONERROR);
         }
@@ -268,6 +277,75 @@ namespace
         UpdateWindowTitle();
         UpdateMenuState();
         InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+        return loaded;
+    }
+
+    void HandleLoadCore()
+    {
+        const WCHAR coreFilter[] = L"Libretro コア (*.dll)\0*.dll\0すべてのファイル (*.*)\0*.*\0\0";
+        std::wstring dllPath;
+        if (!ShowOpenFileDialog(g_app.mainWindow, L"Libretro コア DLL を選択", coreFilter, dllPath)) return;
+
+        LoadCoreFromPath(dllPath);
+    }
+
+    void HandleLoadRom()
+    {
+        if (!g_app.core.IsCoreLoaded()) return;
+
+        std::vector<WCHAR> romFilter = BuildRomFilter(g_app.core.GetMetadata().validExtensions);
+        std::wstring romPath;
+        if (!ShowOpenFileDialog(g_app.mainWindow, L"ROM イメージを選択", romFilter.data(), romPath)) return;
+
+        LoadRomFromPath(romPath);
+    }
+
+    void HandleDropFiles(HDROP hDrop)
+    {
+        UINT fileCount = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
+        std::wstring dllPath;
+        std::wstring romPath;
+
+        for (UINT i = 0; i < fileCount; ++i)
+        {
+            UINT requiredChars = DragQueryFileW(hDrop, i, nullptr, 0);
+            if (requiredChars == 0) continue;
+
+            std::wstring path(static_cast<size_t>(requiredChars), L'\0');
+            UINT copied = DragQueryFileW(hDrop, i, &path[0], requiredChars + 1);
+            if (copied == 0) continue;
+
+            DWORD attrs = GetFileAttributesW(path.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES) continue;
+            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+
+            if (HasDllExtension(path))
+            {
+                if (dllPath.empty())
+                {
+                    dllPath = path;
+                }
+            }
+            else
+            {
+                if (romPath.empty())
+                {
+                    romPath = path;
+                }
+            }
+        }
+
+        DragFinish(hDrop);
+
+        if (!dllPath.empty())
+        {
+            if (!LoadCoreFromPath(dllPath)) return;
+        }
+
+        if (!romPath.empty())
+        {
+            LoadRomFromPath(romPath);
+        }
     }
 
     void HandleUnloadRom()
@@ -486,6 +564,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
     if (hWnd == nullptr) return FALSE;
 
     g_app.mainWindow = hWnd;
+    DragAcceptFiles(hWnd, TRUE);
     UpdateWindowTitle();
     UpdateMenuState();
 
@@ -535,6 +614,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 return DefWindowProcW(hWnd, message, wParam, lParam);
             }
         }
+        break;
+
+    case WM_DROPFILES:
+        HandleDropFiles(reinterpret_cast<HDROP>(wParam));
         break;
 
     case WM_KEYDOWN:

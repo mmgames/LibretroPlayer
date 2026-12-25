@@ -489,16 +489,20 @@ namespace
     void HandleShowControls()
     {
         const WCHAR* text =
-            L"キーボード操作一覧 (Port 1 Joypad)\n\n"
-            L"方向キー : 矢印キー (↑ ↓ ← →)\n"
-            L"A ボタン : X\n"
-            L"B ボタン : Z\n"
-            L"X ボタン : S\n"
-            L"Y ボタン : A\n"
-            L"L ボタン : Q\n"
-            L"R ボタン : W\n"
-            L"START   : Enter\n"
-            L"SELECT  : Shift";
+            L"キーボード操作 (Port 1 Joypad)\n"
+            L"  方向キー : 矢印キー (↑ ↓ ← →)\n"
+            L"  A / B   : X / Z\n"
+            L"  X / Y   : S / A\n"
+            L"  L / R   : Q / W\n"
+            L"  START   : Enter\n"
+            L"  SELECT  : Shift\n\n"
+            L"ゲームパッド操作 (XInput 最大4人 / WinMM フォールバック対応)\n"
+            L"  方向キー : 十字キー または 左スティック\n"
+            L"  A / B   : Bボタン / Aボタン\n"
+            L"  X / Y   : Yボタン / Xボタン\n"
+            L"  L / R   : LB / RB (L2/R2: LT/RT)\n"
+            L"  START   : START\n"
+            L"  SELECT  : BACK";
 
         MessageBoxW(g_app.mainWindow, text, L"操作方法", MB_OK | MB_ICONINFORMATION);
     }

@@ -210,7 +210,10 @@ bool LibretroCore::LoadGame(const std::wstring& romPath, std::wstring& errorMess
 
     if (m_functions.setControllerPortDevice != nullptr)
     {
-        m_functions.setControllerPortDevice(0, static_cast<unsigned int>(libretro::DeviceType::Joypad));
+        for (unsigned int port = 0; port < InputManager::kMaxPorts; ++port)
+        {
+            m_functions.setControllerPortDevice(port, static_cast<unsigned int>(libretro::DeviceType::Joypad));
+        }
     }
 
     if (m_videoRenderer != nullptr)

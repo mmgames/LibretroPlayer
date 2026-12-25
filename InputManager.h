@@ -9,6 +9,18 @@
 class InputManager
 {
 public:
+    static constexpr size_t kMaxPorts = 4;
+    static constexpr size_t kButtonCount = static_cast<size_t>(libretro::JoypadButton::Count);
+
+    using ButtonStateArray = std::array<bool, kButtonCount>;
+
+    struct PortGamepadStatus
+    {
+        bool connected = false;
+        unsigned int retryCounter = 0;
+        ButtonStateArray buttons{};
+    };
+
     InputManager();
 
     void OnKeyDown(WPARAM virtualKey);
@@ -20,7 +32,10 @@ public:
 
 private:
     static bool MapVirtualKeyToButton(WPARAM virtualKey, libretro::JoypadButton& outButton);
+    void PollXInputPort(size_t portIndex);
+    void PollWinMmFallback();
 
-    static constexpr size_t kButtonCount = static_cast<size_t>(libretro::JoypadButton::Count);
-    std::array<bool, kButtonCount> m_buttonStates{};
+    ButtonStateArray m_keyboardStates{};
+    std::array<PortGamepadStatus, kMaxPorts> m_xinputPorts{};
+    PortGamepadStatus m_winmmPort{};
 };

@@ -5,123 +5,496 @@
 #include "framework.h"
 #include "LibretroPlayer.h"
 
-#define MAX_LOADSTRING 100
+#include <commdlg.h>
+#include <mmsystem.h>
+#include <objbase.h>
+#include <string>
+#include <vector>
 
-// グローバル変数:
-HINSTANCE hInst;                                // 現在のインターフェイス
-WCHAR szTitle[MAX_LOADSTRING];                  // タイトル バーのテキスト
-WCHAR szWindowClass[MAX_LOADSTRING];            // メイン ウィンドウ クラス名
+#include "AudioOutput.h"
+#include "InputManager.h"
+#include "LibretroCore.h"
+#include "VideoRenderer.h"
 
-// このコード モジュールに含まれる関数の宣言を転送します:
-ATOM                MyRegisterClass(HINSTANCE hInstance);
-BOOL                InitInstance(HINSTANCE, int);
-LRESULT CALLBACK    WndProc(HWND, UINT, WPARAM, LPARAM);
-INT_PTR CALLBACK    About(HWND, UINT, WPARAM, LPARAM);
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "winmm.lib")
+
+namespace
+{
+    constexpr int kMaxLoadString = 100;
+    constexpr int kDefaultClientWidth = 640;
+    constexpr int kDefaultClientHeight = 480;
+
+    struct AppContext
+    {
+        HINSTANCE instance = nullptr;
+        HWND mainWindow = nullptr;
+        WCHAR appTitle[kMaxLoadString]{};
+        WCHAR windowClass[kMaxLoadString]{};
+
+        LibretroCore core;
+        VideoRenderer video;
+        AudioOutput audio;
+        InputManager input;
+
+        bool isPaused = false;
+        bool inMenuLoop = false;
+
+        LARGE_INTEGER perfFrequency{};
+        LARGE_INTEGER nextFrameTick{};
+    };
+
+    AppContext g_app;
+
+    std::wstring ExtractFileName(const std::wstring& path)
+    {
+        size_t pos = path.find_last_of(L"\\/");
+        if (pos == std::wstring::npos) return path;
+        return path.substr(pos + 1);
+    }
+
+    std::wstring BuildIdleStatusText()
+    {
+        if (!g_app.core.IsCoreLoaded())
+        {
+            return L"メニューの［ファイル］→［コアを開く］から Libretro DLL を選択してください";
+        }
+
+        const CoreMetadata& meta = g_app.core.GetMetadata();
+        std::wstring coreName = meta.libraryName;
+        if (coreName.empty())
+        {
+            coreName = L"Libretro コア";
+        }
+        return L"コア読み込み済み: " + coreName + L"  —  ［ファイル］→［ROMを開く］からゲームを選択してください";
+    }
+
+    void UpdateWindowTitle()
+    {
+        if (g_app.mainWindow == nullptr) return;
+
+        std::wstring title = g_app.appTitle;
+        if (g_app.core.IsCoreLoaded())
+        {
+            const CoreMetadata& meta = g_app.core.GetMetadata();
+            if (!meta.libraryName.empty())
+            {
+                title += L" - " + meta.libraryName;
+            }
+        }
+        if (g_app.core.IsGameLoaded())
+        {
+            title += L" [" + ExtractFileName(g_app.core.GetLoadedRomPath()) + L"]";
+            if (g_app.isPaused)
+            {
+                title += L" (一時停止)";
+            }
+        }
+
+        SetWindowTextW(g_app.mainWindow, title.c_str());
+    }
+
+    void UpdateMenuState()
+    {
+        if (g_app.mainWindow == nullptr) return;
+        HMENU menu = GetMenu(g_app.mainWindow);
+        if (menu == nullptr) return;
+
+        bool coreLoaded = g_app.core.IsCoreLoaded();
+        bool gameLoaded = g_app.core.IsGameLoaded();
+
+        UINT loadRomFlag = MF_BYCOMMAND | MF_GRAYED;
+        if (coreLoaded)
+        {
+            loadRomFlag = MF_BYCOMMAND | MF_ENABLED;
+        }
+        EnableMenuItem(menu, IDM_LOAD_ROM, loadRomFlag);
+
+        UINT gameActiveFlag = MF_BYCOMMAND | MF_GRAYED;
+        if (gameLoaded)
+        {
+            gameActiveFlag = MF_BYCOMMAND | MF_ENABLED;
+        }
+        EnableMenuItem(menu, IDM_UNLOAD_ROM, gameActiveFlag);
+        EnableMenuItem(menu, IDM_PAUSE, gameActiveFlag);
+        EnableMenuItem(menu, IDM_RESET, gameActiveFlag);
+
+        UINT pauseCheck = MF_BYCOMMAND | MF_UNCHECKED;
+        if (g_app.isPaused)
+        {
+            pauseCheck = MF_BYCOMMAND | MF_CHECKED;
+        }
+        CheckMenuItem(menu, IDM_PAUSE, pauseCheck);
+
+        UINT aspectCheck = MF_BYCOMMAND | MF_UNCHECKED;
+        if (g_app.video.GetKeepAspectRatio())
+        {
+            aspectCheck = MF_BYCOMMAND | MF_CHECKED;
+        }
+        CheckMenuItem(menu, IDM_KEEP_ASPECT, aspectCheck);
+
+        DrawMenuBar(g_app.mainWindow);
+    }
+
+    void ResetFrameTimer()
+    {
+        QueryPerformanceCounter(&g_app.nextFrameTick);
+    }
+
+    void RenderNow()
+    {
+        if (g_app.mainWindow == nullptr) return;
+        HDC hdc = GetDC(g_app.mainWindow);
+        if (hdc == nullptr) return;
+
+        RECT clientRect{};
+        GetClientRect(g_app.mainWindow, &clientRect);
+        g_app.video.Render(hdc, clientRect, BuildIdleStatusText());
+
+        ReleaseDC(g_app.mainWindow, hdc);
+    }
+
+    std::vector<WCHAR> BuildRomFilter(const std::wstring& validExtensions)
+    {
+        std::vector<WCHAR> filter;
+        auto appendString = [&filter](const std::wstring& text)
+        {
+            filter.insert(filter.end(), text.begin(), text.end());
+            filter.push_back(L'\0');
+        };
+
+        if (!validExtensions.empty())
+        {
+            std::wstring patterns;
+            size_t start = 0;
+            while (start < validExtensions.size())
+            {
+                size_t pos = validExtensions.find(L'|', start);
+                std::wstring ext;
+                if (pos == std::wstring::npos)
+                {
+                    ext = validExtensions.substr(start);
+                    start = validExtensions.size();
+                }
+                else
+                {
+                    ext = validExtensions.substr(start, pos - start);
+                    start = pos + 1;
+                }
+
+                if (!ext.empty())
+                {
+                    if (!patterns.empty())
+                    {
+                        patterns += L";";
+                    }
+                    patterns += L"*." + ext;
+                }
+            }
+
+            if (!patterns.empty())
+            {
+                appendString(L"対応 ROM ファイル (" + patterns + L")");
+                appendString(patterns);
+            }
+        }
+
+        appendString(L"すべてのファイル (*.*)");
+        appendString(L"*.*");
+        filter.push_back(L'\0');
+        return filter;
+    }
+
+    bool ShowOpenFileDialog(HWND owner, const WCHAR* title, const WCHAR* filter, std::wstring& outPath)
+    {
+        WCHAR fileBuffer[MAX_PATH * 4]{};
+
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = owner;
+        ofn.lpstrFilter = filter;
+        ofn.lpstrFile = fileBuffer;
+        ofn.nMaxFile = static_cast<DWORD>(sizeof(fileBuffer) / sizeof(fileBuffer[0]));
+        ofn.lpstrTitle = title;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+
+        if (!GetOpenFileNameW(&ofn)) return false;
+
+        outPath = fileBuffer;
+        return true;
+    }
+
+    void HandleLoadCore()
+    {
+        const WCHAR coreFilter[] = L"Libretro コア (*.dll)\0*.dll\0すべてのファイル (*.*)\0*.*\0\0";
+        std::wstring dllPath;
+        if (!ShowOpenFileDialog(g_app.mainWindow, L"Libretro コア DLL を選択", coreFilter, dllPath)) return;
+
+        g_app.isPaused = false;
+        g_app.input.ClearAll();
+
+        std::wstring errorMessage;
+        if (!g_app.core.LoadCore(dllPath, errorMessage))
+        {
+            MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"コア読み込みエラー", MB_OK | MB_ICONERROR);
+        }
+
+        UpdateWindowTitle();
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
+    void HandleLoadRom()
+    {
+        if (!g_app.core.IsCoreLoaded()) return;
+
+        std::vector<WCHAR> romFilter = BuildRomFilter(g_app.core.GetMetadata().validExtensions);
+        std::wstring romPath;
+        if (!ShowOpenFileDialog(g_app.mainWindow, L"ROM イメージを選択", romFilter.data(), romPath)) return;
+
+        g_app.isPaused = false;
+        g_app.input.ClearAll();
+
+        std::wstring errorMessage;
+        if (!g_app.core.LoadGame(romPath, errorMessage))
+        {
+            MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"ROM 読み込みエラー", MB_OK | MB_ICONERROR);
+        }
+        else
+        {
+            ResetFrameTimer();
+        }
+
+        UpdateWindowTitle();
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
+    void HandleUnloadRom()
+    {
+        if (!g_app.core.IsGameLoaded()) return;
+
+        g_app.core.UnloadGame();
+        g_app.isPaused = false;
+        g_app.input.ClearAll();
+
+        UpdateWindowTitle();
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
+    void HandleTogglePause()
+    {
+        if (!g_app.core.IsGameLoaded()) return;
+
+        g_app.isPaused = !g_app.isPaused;
+        if (g_app.isPaused)
+        {
+            g_app.audio.Pause();
+        }
+        else
+        {
+            g_app.audio.Resume();
+            ResetFrameTimer();
+        }
+
+        UpdateWindowTitle();
+        UpdateMenuState();
+    }
+
+    void HandleReset()
+    {
+        if (!g_app.core.IsGameLoaded()) return;
+        g_app.core.Reset();
+        ResetFrameTimer();
+    }
+
+    void HandleToggleAspectRatio()
+    {
+        bool nextState = !g_app.video.GetKeepAspectRatio();
+        g_app.video.SetKeepAspectRatio(nextState);
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
+    void HandleShowControls()
+    {
+        const WCHAR* text =
+            L"キーボード操作一覧 (Port 1 Joypad)\n\n"
+            L"方向キー : 矢印キー (↑ ↓ ← →)\n"
+            L"A ボタン : X\n"
+            L"B ボタン : Z\n"
+            L"X ボタン : S\n"
+            L"Y ボタン : A\n"
+            L"L ボタン : Q\n"
+            L"R ボタン : W\n"
+            L"START   : Enter\n"
+            L"SELECT  : Shift";
+
+        MessageBoxW(g_app.mainWindow, text, L"操作方法", MB_OK | MB_ICONINFORMATION);
+    }
+
+    void StepEmulation()
+    {
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+
+        if (now.QuadPart < g_app.nextFrameTick.QuadPart)
+        {
+            LONGLONG remainingTicks = g_app.nextFrameTick.QuadPart - now.QuadPart;
+            double remainingMs = (static_cast<double>(remainingTicks) * 1000.0) / static_cast<double>(g_app.perfFrequency.QuadPart);
+            if (remainingMs >= 2.0)
+            {
+                Sleep(1);
+            }
+            else
+            {
+                Sleep(0);
+            }
+            return;
+        }
+
+        g_app.core.RunFrame();
+        RenderNow();
+
+        double targetFps = g_app.core.GetTargetFps();
+        LONGLONG frameTicks = static_cast<LONGLONG>(static_cast<double>(g_app.perfFrequency.QuadPart) / targetFps);
+        g_app.nextFrameTick.QuadPart += frameTicks;
+
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart - g_app.nextFrameTick.QuadPart > frameTicks * 3)
+        {
+            g_app.nextFrameTick.QuadPart = now.QuadPart + frameTicks;
+        }
+    }
+}
+
+ATOM MyRegisterClass(HINSTANCE hInstance);
+BOOL InitInstance(HINSTANCE, int);
+LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+INT_PTR CALLBACK About(HWND, UINT, WPARAM, LPARAM);
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                      _In_opt_ HINSTANCE hPrevInstance,
-                     _In_ LPWSTR    lpCmdLine,
-                     _In_ int       nCmdShow)
+                     _In_ LPWSTR lpCmdLine,
+                     _In_ int nCmdShow)
 {
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(lpCmdLine);
 
-    // TODO: ここにコードを挿入してください。
+    HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    timeBeginPeriod(1);
+    QueryPerformanceFrequency(&g_app.perfFrequency);
 
-    // グローバル文字列を初期化する
-    LoadStringW(hInstance, IDS_APP_TITLE, szTitle, MAX_LOADSTRING);
-    LoadStringW(hInstance, IDC_LIBRETROPLAYER, szWindowClass, MAX_LOADSTRING);
+    g_app.core.AttachSubsystems(&g_app.video, &g_app.audio, &g_app.input);
+
+    LoadStringW(hInstance, IDS_APP_TITLE, g_app.appTitle, kMaxLoadString);
+    LoadStringW(hInstance, IDC_LIBRETROPLAYER, g_app.windowClass, kMaxLoadString);
     MyRegisterClass(hInstance);
 
-    // アプリケーション初期化の実行:
-    if (!InitInstance (hInstance, nCmdShow))
+    if (!InitInstance(hInstance, nCmdShow))
     {
+        timeEndPeriod(1);
+        if (SUCCEEDED(comResult))
+        {
+            CoUninitialize();
+        }
         return FALSE;
     }
 
     HACCEL hAccelTable = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDC_LIBRETROPLAYER));
+    MSG msg{};
+    bool running = true;
 
-    MSG msg;
-
-    // メイン メッセージ ループ:
-    while (GetMessage(&msg, nullptr, 0, 0))
+    while (running)
     {
-        if (!TranslateAccelerator(msg.hwnd, hAccelTable, &msg))
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
         {
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
+            if (msg.message == WM_QUIT)
+            {
+                running = false;
+                break;
+            }
+            if (!TranslateAccelerator(msg.hwnd, hAccelTable, &msg))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        if (!running) break;
+
+        if (g_app.core.IsGameLoaded() && !g_app.isPaused && !g_app.inMenuLoop)
+        {
+            StepEmulation();
+        }
+        else
+        {
+            WaitMessage();
         }
     }
 
-    return (int) msg.wParam;
+    g_app.core.UnloadCore();
+    timeEndPeriod(1);
+    if (SUCCEEDED(comResult))
+    {
+        CoUninitialize();
+    }
+
+    return static_cast<int>(msg.wParam);
 }
 
-
-
-//
-//  関数: MyRegisterClass()
-//
-//  目的: ウィンドウ クラスを登録します。
-//
 ATOM MyRegisterClass(HINSTANCE hInstance)
 {
-    WNDCLASSEXW wcex;
-
-    wcex.cbSize = sizeof(WNDCLASSEX);
-
-    wcex.style          = CS_HREDRAW | CS_VREDRAW;
-    wcex.lpfnWndProc    = WndProc;
-    wcex.cbClsExtra     = 0;
-    wcex.cbWndExtra     = 0;
-    wcex.hInstance      = hInstance;
-    wcex.hIcon          = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_LIBRETROPLAYER));
-    wcex.hCursor        = LoadCursor(nullptr, IDC_ARROW);
-    wcex.hbrBackground  = (HBRUSH)(COLOR_WINDOW+1);
-    wcex.lpszMenuName   = MAKEINTRESOURCEW(IDC_LIBRETROPLAYER);
-    wcex.lpszClassName  = szWindowClass;
-    wcex.hIconSm        = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_SMALL));
+    WNDCLASSEXW wcex{};
+    wcex.cbSize = sizeof(WNDCLASSEXW);
+    wcex.style = CS_HREDRAW | CS_VREDRAW;
+    wcex.lpfnWndProc = WndProc;
+    wcex.cbClsExtra = 0;
+    wcex.cbWndExtra = 0;
+    wcex.hInstance = hInstance;
+    wcex.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_LIBRETROPLAYER));
+    wcex.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wcex.hbrBackground = nullptr;
+    wcex.lpszMenuName = MAKEINTRESOURCEW(IDC_LIBRETROPLAYER);
+    wcex.lpszClassName = g_app.windowClass;
+    wcex.hIconSm = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_SMALL));
 
     return RegisterClassExW(&wcex);
 }
 
-//
-//   関数: InitInstance(HINSTANCE, int)
-//
-//   目的: インスタンス ハンドルを保存して、メイン ウィンドウを作成します
-//
-//   コメント:
-//
-//        この関数で、グローバル変数でインスタンス ハンドルを保存し、
-//        メイン プログラム ウィンドウを作成および表示します。
-//
 BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 {
-   hInst = hInstance; // グローバル変数にインスタンス ハンドルを格納する
+    g_app.instance = hInstance;
 
-   HWND hWnd = CreateWindowW(szWindowClass, szTitle, WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, 0, CW_USEDEFAULT, 0, nullptr, nullptr, hInstance, nullptr);
+    RECT windowRect = { 0, 0, kDefaultClientWidth, kDefaultClientHeight };
+    AdjustWindowRect(&windowRect, WS_OVERLAPPEDWINDOW, TRUE);
 
-   if (!hWnd)
-   {
-      return FALSE;
-   }
+    HWND hWnd = CreateWindowW(
+        g_app.windowClass,
+        g_app.appTitle,
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        windowRect.right - windowRect.left,
+        windowRect.bottom - windowRect.top,
+        nullptr,
+        nullptr,
+        hInstance,
+        nullptr);
 
-   ShowWindow(hWnd, nCmdShow);
-   UpdateWindow(hWnd);
+    if (hWnd == nullptr) return FALSE;
 
-   return TRUE;
+    g_app.mainWindow = hWnd;
+    UpdateWindowTitle();
+    UpdateMenuState();
+
+    ShowWindow(hWnd, nCmdShow);
+    UpdateWindow(hWnd);
+
+    return TRUE;
 }
 
-//
-//  関数: WndProc(HWND, UINT, WPARAM, LPARAM)
-//
-//  目的: メイン ウィンドウのメッセージを処理します。
-//
-//  WM_COMMAND  - アプリケーション メニューの処理
-//  WM_PAINT    - メイン ウィンドウを描画する
-//  WM_DESTROY  - 中止メッセージを表示して戻る
-//
-//
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
@@ -129,53 +502,111 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_COMMAND:
         {
             int wmId = LOWORD(wParam);
-            // 選択されたメニューの解析:
             switch (wmId)
             {
+            case IDM_LOAD_CORE:
+                HandleLoadCore();
+                break;
+            case IDM_LOAD_ROM:
+                HandleLoadRom();
+                break;
+            case IDM_UNLOAD_ROM:
+                HandleUnloadRom();
+                break;
+            case IDM_PAUSE:
+                HandleTogglePause();
+                break;
+            case IDM_RESET:
+                HandleReset();
+                break;
+            case IDM_KEEP_ASPECT:
+                HandleToggleAspectRatio();
+                break;
+            case IDM_CONTROLS:
+                HandleShowControls();
+                break;
             case IDM_ABOUT:
-                DialogBox(hInst, MAKEINTRESOURCE(IDD_ABOUTBOX), hWnd, About);
+                DialogBox(g_app.instance, MAKEINTRESOURCE(IDD_ABOUTBOX), hWnd, About);
                 break;
             case IDM_EXIT:
                 DestroyWindow(hWnd);
                 break;
             default:
-                return DefWindowProc(hWnd, message, wParam, lParam);
+                return DefWindowProcW(hWnd, message, wParam, lParam);
             }
         }
         break;
+
+    case WM_KEYDOWN:
+        g_app.input.OnKeyDown(wParam);
+        break;
+
+    case WM_KEYUP:
+        g_app.input.OnKeyUp(wParam);
+        break;
+
+    case WM_KILLFOCUS:
+        g_app.input.ClearAll();
+        break;
+
+    case WM_ENTERMENULOOP:
+        g_app.inMenuLoop = true;
+        g_app.input.ClearAll();
+        if (g_app.core.IsGameLoaded() && !g_app.isPaused)
+        {
+            g_app.audio.Pause();
+        }
+        break;
+
+    case WM_EXITMENULOOP:
+        g_app.inMenuLoop = false;
+        if (g_app.core.IsGameLoaded() && !g_app.isPaused)
+        {
+            g_app.audio.Resume();
+            ResetFrameTimer();
+        }
+        break;
+
+    case WM_ERASEBKGND:
+        return 1;
+
     case WM_PAINT:
         {
-            PAINTSTRUCT ps;
+            PAINTSTRUCT ps{};
             HDC hdc = BeginPaint(hWnd, &ps);
-            // TODO: HDC を使用する描画コードをここに追加してください...
+            RECT clientRect{};
+            GetClientRect(hWnd, &clientRect);
+            g_app.video.Render(hdc, clientRect, BuildIdleStatusText());
             EndPaint(hWnd, &ps);
         }
         break;
+
     case WM_DESTROY:
+        g_app.core.UnloadCore();
         PostQuitMessage(0);
         break;
+
     default:
-        return DefWindowProc(hWnd, message, wParam, lParam);
+        return DefWindowProcW(hWnd, message, wParam, lParam);
     }
     return 0;
 }
 
-// バージョン情報ボックスのメッセージ ハンドラーです。
 INT_PTR CALLBACK About(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     UNREFERENCED_PARAMETER(lParam);
     switch (message)
     {
     case WM_INITDIALOG:
-        return (INT_PTR)TRUE;
+        return static_cast<INT_PTR>(TRUE);
 
     case WM_COMMAND:
         if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)
         {
             EndDialog(hDlg, LOWORD(wParam));
-            return (INT_PTR)TRUE;
+            return static_cast<INT_PTR>(TRUE);
         }
         break;
     }
-    return (INT_PTR)FALSE;
+    return static_cast<INT_PTR>(FALSE);
 }

@@ -13,6 +13,15 @@
 #define IDI_SMALL				108
 #define IDC_LIBRETROPLAYER			109
 #define IDC_MYICON				2
+
+#define IDM_LOAD_CORE			32771
+#define IDM_LOAD_ROM			32772
+#define IDM_UNLOAD_ROM			32773
+#define IDM_PAUSE				32774
+#define IDM_RESET				32775
+#define IDM_KEEP_ASPECT			32776
+#define IDM_CONTROLS			32777
+
 #ifndef IDC_STATIC
 #define IDC_STATIC				-1
 #endif
@@ -23,7 +32,7 @@
 
 #define _APS_NO_MFC					130
 #define _APS_NEXT_RESOURCE_VALUE	129
-#define _APS_NEXT_COMMAND_VALUE		32771
+#define _APS_NEXT_COMMAND_VALUE		32778
 #define _APS_NEXT_CONTROL_VALUE		1000
 #define _APS_NEXT_SYMED_VALUE		110
 #endif

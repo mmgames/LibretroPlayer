@@ -131,14 +131,23 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="AudioOutput.h" />
     <ClInclude Include="framework.h" />
+    <ClInclude Include="InputManager.h" />
+    <ClInclude Include="LibretroApi.h" />
+    <ClInclude Include="LibretroCore.h" />
     <ClInclude Include="LibretroPlayer.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Resource.h" />
     <ClInclude Include="targetver.h" />
+    <ClInclude Include="VideoRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AudioOutput.cpp" />
+    <ClCompile Include="InputManager.cpp" />
+    <ClCompile Include="LibretroCore.cpp" />
     <ClCompile Include="LibretroPlayer.cpp" />
+    <ClCompile Include="VideoRenderer.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

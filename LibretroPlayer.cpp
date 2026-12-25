@@ -30,6 +30,7 @@ namespace
     constexpr const WCHAR* kSettingsSectionRecent = L"Recent";
     constexpr const WCHAR* kSettingsKeyCorePath = L"CorePath";
     constexpr const WCHAR* kSettingsKeyRomPath = L"RomPath";
+    constexpr const WCHAR* kLibretroDllDownloadUrl = L"https://buildbot.libretro.com/nightly/windows/x86_64/latest/";
 
     struct SessionSettings
     {
@@ -507,6 +508,11 @@ namespace
         MessageBoxW(g_app.mainWindow, text, L"操作方法", MB_OK | MB_ICONINFORMATION);
     }
 
+    void HandleDownloadDll()
+    {
+        ShellExecuteW(g_app.mainWindow, L"open", kLibretroDllDownloadUrl, nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
     void StepEmulation()
     {
         LARGE_INTEGER now{};
@@ -682,6 +688,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             {
             case IDM_LOAD_CORE:
                 HandleLoadCore();
+                break;
+            case IDM_DOWNLOAD_DLL:
+                HandleDownloadDll();
                 break;
             case IDM_LOAD_ROM:
                 HandleLoadRom();

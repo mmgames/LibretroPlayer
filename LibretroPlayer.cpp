@@ -16,6 +16,7 @@
 #include "AudioOutput.h"
 #include "InputManager.h"
 #include "LibretroCore.h"
+#include "UiStrings.h"
 #include "VideoRenderer.h"
 
 #pragma comment(lib, "comdlg32.lib")
@@ -118,18 +119,19 @@ namespace
 
     std::wstring BuildIdleStatusText()
     {
+        const UiStrings& ui = GetUiStrings();
         if (!g_app.core.IsCoreLoaded())
         {
-            return L"メニューの［ファイル］→［コアを開く］から Libretro DLL を選択してください";
+            return ui.idleNoCoreMessage;
         }
 
         const CoreMetadata& meta = g_app.core.GetMetadata();
         std::wstring coreName = meta.libraryName;
         if (coreName.empty())
         {
-            coreName = L"Libretro コア";
+            coreName = ui.defaultCoreName;
         }
-        return L"コア読み込み済み: " + coreName + L"  —  ［ファイル］→［ROMを開く］からゲームを選択してください";
+        return std::wstring(ui.idleCoreLoadedPrefix) + coreName + ui.idleCoreLoadedSuffix;
     }
 
     void UpdateWindowTitle()
@@ -150,7 +152,7 @@ namespace
             title += L" [" + ExtractFileName(g_app.core.GetLoadedRomPath()) + L"]";
             if (g_app.isPaused)
             {
-                title += L" (一時停止)";
+                title += GetUiStrings().titlePausedSuffix;
             }
         }
 
@@ -257,12 +259,30 @@ namespace
 
             if (!patterns.empty())
             {
-                appendString(L"対応 ROM ファイル (" + patterns + L")");
+                appendString(std::wstring(GetUiStrings().filterSupportedRomPrefix) + patterns + L")");
                 appendString(patterns);
             }
         }
 
-        appendString(L"すべてのファイル (*.*)");
+        appendString(GetUiStrings().filterAllFilesLabel);
+        appendString(L"*.*");
+        filter.push_back(L'\0');
+        return filter;
+    }
+
+    std::vector<WCHAR> BuildCoreFilter()
+    {
+        std::vector<WCHAR> filter;
+        auto appendString = [&filter](const std::wstring& text)
+        {
+            filter.insert(filter.end(), text.begin(), text.end());
+            filter.push_back(L'\0');
+        };
+
+        const UiStrings& ui = GetUiStrings();
+        appendString(ui.filterCoreLabel);
+        appendString(L"*.dll");
+        appendString(ui.filterAllFilesLabel);
         appendString(L"*.*");
         filter.push_back(L'\0');
         return filter;
@@ -311,7 +331,7 @@ namespace
         {
             if (showErrorDialog)
             {
-                MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"コア読み込みエラー", MB_OK | MB_ICONERROR);
+                MessageBoxW(g_app.mainWindow, errorMessage.c_str(), GetUiStrings().errorCoreLoadTitle, MB_OK | MB_ICONERROR);
             }
         }
         else if (saveSettings)
@@ -338,7 +358,7 @@ namespace
         {
             if (showErrorDialog)
             {
-                MessageBoxW(g_app.mainWindow, errorMessage.c_str(), L"ROM 読み込みエラー", MB_OK | MB_ICONERROR);
+                MessageBoxW(g_app.mainWindow, errorMessage.c_str(), GetUiStrings().errorRomLoadTitle, MB_OK | MB_ICONERROR);
             }
         }
         else
@@ -374,9 +394,9 @@ namespace
 
     void HandleLoadCore()
     {
-        const WCHAR coreFilter[] = L"Libretro コア (*.dll)\0*.dll\0すべてのファイル (*.*)\0*.*\0\0";
+        std::vector<WCHAR> coreFilter = BuildCoreFilter();
         std::wstring dllPath;
-        if (!ShowOpenFileDialog(g_app.mainWindow, L"Libretro コア DLL を選択", coreFilter, dllPath)) return;
+        if (!ShowOpenFileDialog(g_app.mainWindow, GetUiStrings().dialogSelectCoreTitle, coreFilter.data(), dllPath)) return;
 
         LoadCoreFromPath(dllPath, true, true);
     }
@@ -387,7 +407,7 @@ namespace
 
         std::vector<WCHAR> romFilter = BuildRomFilter(g_app.core.GetMetadata().validExtensions);
         std::wstring romPath;
-        if (!ShowOpenFileDialog(g_app.mainWindow, L"ROM イメージを選択", romFilter.data(), romPath)) return;
+        if (!ShowOpenFileDialog(g_app.mainWindow, GetUiStrings().dialogSelectRomTitle, romFilter.data(), romPath)) return;
 
         LoadRomFromPath(romPath, true, true);
     }
@@ -489,23 +509,8 @@ namespace
 
     void HandleShowControls()
     {
-        const WCHAR* text =
-            L"キーボード操作 (Port 1 Joypad)\n"
-            L"  方向キー : 矢印キー (↑ ↓ ← →)\n"
-            L"  A / B   : X / Z\n"
-            L"  X / Y   : S / A\n"
-            L"  L / R   : Q / W\n"
-            L"  START   : Enter\n"
-            L"  SELECT  : Shift\n\n"
-            L"ゲームパッド操作 (XInput 最大4人 / WinMM フォールバック対応)\n"
-            L"  方向キー : 十字キー または 左スティック\n"
-            L"  A / B   : Bボタン / Aボタン\n"
-            L"  X / Y   : Yボタン / Xボタン\n"
-            L"  L / R   : LB / RB (L2/R2: LT/RT)\n"
-            L"  START   : START\n"
-            L"  SELECT  : BACK";
-
-        MessageBoxW(g_app.mainWindow, text, L"操作方法", MB_OK | MB_ICONINFORMATION);
+        const UiStrings& ui = GetUiStrings();
+        MessageBoxW(g_app.mainWindow, ui.controlsDialogBody, ui.controlsDialogTitle, MB_OK | MB_ICONINFORMATION);
     }
 
     void HandleDownloadDll()
@@ -560,6 +565,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 {
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(lpCmdLine);
+
+    if (DetectOsUiLanguage() == UiLanguage::Japanese)
+    {
+        SetThreadUILanguage(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT));
+    }
+    else
+    {
+        SetThreadUILanguage(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US));
+    }
 
     HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     timeBeginPeriod(1);

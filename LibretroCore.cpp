@@ -7,6 +7,7 @@
 
 #include "AudioOutput.h"
 #include "InputManager.h"
+#include "UiStrings.h"
 #include "VideoRenderer.h"
 
 LibretroCore* LibretroCore::s_activeInstance = nullptr;
@@ -67,7 +68,7 @@ bool LibretroCore::LoadCore(const std::wstring& dllPath, std::wstring& errorMess
     HMODULE module = LoadLibraryW(dllPath.c_str());
     if (module == nullptr)
     {
-        errorMessage = L"Libretro DLL の読み込みに失敗しました。アーキテクチャ(x64/Win32)や依存DLLを確認してください。";
+        errorMessage = GetUiStrings().coreErrLoadLibrary;
         return false;
     }
 
@@ -85,7 +86,7 @@ bool LibretroCore::LoadCore(const std::wstring& dllPath, std::wstring& errorMess
     unsigned int apiVersion = m_functions.apiVersion();
     if (apiVersion != libretro::kApiVersion)
     {
-        errorMessage = L"対応していない Libretro API バージョンです。";
+        errorMessage = GetUiStrings().coreErrApiVersion;
         UnloadCore();
         return false;
     }
@@ -149,7 +150,7 @@ bool LibretroCore::LoadGame(const std::wstring& romPath, std::wstring& errorMess
 {
     if (!IsCoreLoaded())
     {
-        errorMessage = L"先に Libretro コア DLL を読み込んでください。";
+        errorMessage = GetUiStrings().coreErrNoCoreLoaded;
         return false;
     }
 
@@ -168,14 +169,14 @@ bool LibretroCore::LoadGame(const std::wstring& romPath, std::wstring& errorMess
         std::ifstream file(romPath, std::ios::binary | std::ios::ate);
         if (!file.is_open())
         {
-            errorMessage = L"ROM ファイルを開けませんでした。";
+            errorMessage = GetUiStrings().coreErrRomOpenFailed;
             return false;
         }
 
         std::streamsize fileSize = file.tellg();
         if (fileSize <= 0)
         {
-            errorMessage = L"ROM ファイルのサイズが無効です。";
+            errorMessage = GetUiStrings().coreErrRomInvalidSize;
             return false;
         }
 
@@ -184,7 +185,7 @@ bool LibretroCore::LoadGame(const std::wstring& romPath, std::wstring& errorMess
         if (!file.read(reinterpret_cast<char*>(m_romBuffer.data()), fileSize))
         {
             m_romBuffer.clear();
-            errorMessage = L"ROM ファイルの読み込みに失敗しました。";
+            errorMessage = GetUiStrings().coreErrRomReadFailed;
             return false;
         }
 
@@ -198,7 +199,7 @@ bool LibretroCore::LoadGame(const std::wstring& romPath, std::wstring& errorMess
 
     if (!loaded)
     {
-        errorMessage = L"コアが ROM の読み込みに失敗しました。対応フォーマットか確認してください。";
+        errorMessage = GetUiStrings().coreErrCoreLoadGameFailed;
         return false;
     }
 
@@ -385,7 +386,7 @@ bool LibretroCore::ResolveFunctions(std::wstring& errorMessage)
 
     if (!ok)
     {
-        errorMessage = L"必要な Libretro エクスポート関数が見つかりませんでした。";
+        errorMessage = GetUiStrings().coreErrMissingSymbols;
         return false;
     }
     return true;

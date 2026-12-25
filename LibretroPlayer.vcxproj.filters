@@ -42,6 +42,9 @@
     <ClInclude Include="pch.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
+    <ClInclude Include="UiStrings.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
     <ClInclude Include="VideoRenderer.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>

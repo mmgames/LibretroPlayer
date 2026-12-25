@@ -177,6 +177,9 @@ namespace libretro
     using RetroUnloadGameFn = void (*)();
     using RetroGetMemoryDataFn = void* (*)(unsigned int id);
     using RetroGetMemorySizeFn = size_t (*)(unsigned int id);
+    using RetroSerializeSizeFn = size_t (*)();
+    using RetroSerializeFn = bool (*)(void* data, size_t size);
+    using RetroUnserializeFn = bool (*)(const void* data, size_t size);
 
     struct CoreFunctions
     {
@@ -198,5 +201,8 @@ namespace libretro
         RetroUnloadGameFn unloadGame = nullptr;
         RetroGetMemoryDataFn getMemoryData = nullptr;
         RetroGetMemorySizeFn getMemorySize = nullptr;
+        RetroSerializeSizeFn serializeSize = nullptr;
+        RetroSerializeFn serialize = nullptr;
+        RetroUnserializeFn unserialize = nullptr;
     };
 }

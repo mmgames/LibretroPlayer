@@ -365,7 +365,10 @@ namespace
         if (!LoadCoreFromPath(settings.corePath, false, false)) return;
 
         if (!FileExists(settings.romPath)) return;
-        LoadRomFromPath(settings.romPath, false, false);
+        if (!LoadRomFromPath(settings.romPath, false, false)) return;
+
+        g_app.core.LoadState();
+        ResetFrameTimer();
     }
 
     void HandleLoadCore()
@@ -755,6 +758,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_DESTROY:
+        if (g_app.core.IsGameLoaded())
+        {
+            g_app.core.SaveState();
+        }
         g_app.core.UnloadCore();
         PostQuitMessage(0);
         break;

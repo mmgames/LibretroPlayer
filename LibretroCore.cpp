@@ -273,6 +273,48 @@ void LibretroCore::Reset()
     m_functions.reset();
 }
 
+bool LibretroCore::SaveState()
+{
+    if (!m_isGameLoaded) return false;
+    if (m_functions.serializeSize == nullptr || m_functions.serialize == nullptr) return false;
+
+    size_t stateSize = m_functions.serializeSize();
+    if (stateSize == 0) return false;
+
+    std::vector<uint8_t> buffer(stateSize);
+    if (!m_functions.serialize(buffer.data(), buffer.size())) return false;
+
+    std::wstring statePath = BuildAutoStatePath();
+    if (statePath.empty()) return false;
+
+    std::ofstream file(statePath, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) return false;
+
+    file.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+    return file.good();
+}
+
+bool LibretroCore::LoadState()
+{
+    if (!m_isGameLoaded) return false;
+    if (m_functions.unserialize == nullptr) return false;
+
+    std::wstring statePath = BuildAutoStatePath();
+    if (statePath.empty()) return false;
+
+    std::ifstream file(statePath, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return false;
+
+    std::streamsize fileSize = file.tellg();
+    if (fileSize <= 0) return false;
+
+    std::vector<uint8_t> buffer(static_cast<size_t>(fileSize));
+    file.seekg(0, std::ios::beg);
+    if (!file.read(reinterpret_cast<char*>(buffer.data()), fileSize)) return false;
+
+    return m_functions.unserialize(buffer.data(), buffer.size());
+}
+
 bool LibretroCore::IsCoreLoaded() const
 {
     return m_module != nullptr && m_isCoreInitialized;
@@ -334,6 +376,9 @@ bool LibretroCore::ResolveFunctions(std::wstring& errorMessage)
 
     LoadSymbol(m_module, "retro_get_memory_data", m_functions.getMemoryData);
     LoadSymbol(m_module, "retro_get_memory_size", m_functions.getMemorySize);
+    LoadSymbol(m_module, "retro_serialize_size", m_functions.serializeSize);
+    LoadSymbol(m_module, "retro_serialize", m_functions.serialize);
+    LoadSymbol(m_module, "retro_unserialize", m_functions.unserialize);
 
     if (!ok)
     {
@@ -362,6 +407,14 @@ std::wstring LibretroCore::BuildSaveRamPath() const
     std::wstring saveDir = Utf8ToWide(m_saveDirUtf8.c_str());
     std::wstring stem = ExtractFileStem(m_romPath);
     return saveDir + L"\\" + stem + L".srm";
+}
+
+std::wstring LibretroCore::BuildAutoStatePath() const
+{
+    if (m_romPath.empty()) return L"";
+    std::wstring saveDir = Utf8ToWide(m_saveDirUtf8.c_str());
+    std::wstring stem = ExtractFileStem(m_romPath);
+    return saveDir + L"\\" + stem + L".auto.state";
 }
 
 void LibretroCore::LoadSaveRam()

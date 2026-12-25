@@ -39,6 +39,8 @@ public:
 
     void RunFrame();
     void Reset();
+    bool SaveState();
+    bool LoadState();
 
     bool IsCoreLoaded() const;
     bool IsGameLoaded() const;
@@ -63,6 +65,7 @@ private:
     void LoadSaveRam();
     void SaveSaveRam();
     std::wstring BuildSaveRamPath() const;
+    std::wstring BuildAutoStatePath() const;
 
     static std::string WideToUtf8(const std::wstring& wide);
     static std::wstring Utf8ToWide(const char* utf8);

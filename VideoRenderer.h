@@ -8,6 +8,14 @@
 
 #include "LibretroApi.h"
 
+struct GamepadMappingRow
+{
+    std::wstring buttonLabel;
+    std::wstring assignedLabel;
+    bool isCurrent = false;
+    bool isAssigned = false;
+};
+
 class VideoRenderer
 {
 public:
@@ -26,6 +34,12 @@ public:
     bool HasFrame() const;
 
     void Render(HDC hdc, const RECT& clientRect, const std::wstring& statusText) const;
+    void RenderGamepadMappingScreen(
+        HDC hdc,
+        const RECT& clientRect,
+        const std::wstring& titleText,
+        const std::wstring& hintText,
+        const std::vector<GamepadMappingRow>& rows) const;
 
 private:
     RECT CalculateDestinationRect(const RECT& clientRect) const;

@@ -36,6 +36,10 @@ struct UiStrings
     const WCHAR* coreErrRomInvalidSize;
     const WCHAR* coreErrRomReadFailed;
     const WCHAR* coreErrCoreLoadGameFailed;
+
+    const WCHAR* remapTitlePrefix;
+    const WCHAR* remapHint;
+    const WCHAR* remapWaitingText;
 };
 
 inline UiLanguage DetectOsUiLanguage()
@@ -87,6 +91,10 @@ inline const UiStrings& GetUiStrings()
         L"ROM ファイルのサイズが無効です。",
         L"ROM ファイルの読み込みに失敗しました。",
         L"コアが ROM の読み込みに失敗しました。対応フォーマットか確認してください。",
+
+        L"ゲームパッド割り当て変更: ",
+        L"割り当てるゲームパッドのボタンを押してください (ESC: キャンセル)",
+        L"ボタンを押してください...",
     };
 
     static const UiStrings kEnglish = {
@@ -129,6 +137,10 @@ inline const UiStrings& GetUiStrings()
         L"Invalid ROM file size.",
         L"Failed to read the ROM file.",
         L"The core failed to load the ROM. Check if the format is supported.",
+
+        L"Gamepad Mapping: ",
+        L"Press the gamepad button to assign (ESC: Cancel)",
+        L"Press a button...",
     };
 
     if (DetectOsUiLanguage() == UiLanguage::Japanese) return kJapanese;

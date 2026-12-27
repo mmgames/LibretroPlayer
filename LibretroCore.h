@@ -20,6 +20,12 @@ struct CoreMetadata
     bool needFullpath = false;
 };
 
+struct CoreButtonInfo
+{
+    libretro::JoypadButton button = libretro::JoypadButton::B;
+    std::wstring description;
+};
+
 class LibretroCore
 {
 public:
@@ -48,6 +54,7 @@ public:
     const libretro::SystemAvInfo& GetAvInfo() const;
     const std::wstring& GetLoadedCorePath() const;
     const std::wstring& GetLoadedRomPath() const;
+    std::vector<CoreButtonInfo> GetAvailableButtons() const;
     double GetTargetFps() const;
 
 private:
@@ -88,6 +95,7 @@ private:
     std::string m_saveDirUtf8;
 
     std::unordered_map<std::string, std::string> m_variables;
+    std::vector<CoreButtonInfo> m_inputButtons;
     std::vector<uint8_t> m_romBuffer;
 
     VideoRenderer* m_videoRenderer = nullptr;

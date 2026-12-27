@@ -31,12 +31,23 @@ namespace
     constexpr const WCHAR* kSettingsSectionRecent = L"Recent";
     constexpr const WCHAR* kSettingsKeyCorePath = L"CorePath";
     constexpr const WCHAR* kSettingsKeyRomPath = L"RomPath";
+    constexpr const WCHAR* kSettingsSectionGamepadPrefix = L"GamepadMapping.";
     constexpr const WCHAR* kLibretroDllDownloadUrl = L"https://buildbot.libretro.com/nightly/windows/x86_64/latest/";
 
     struct SessionSettings
     {
         std::wstring corePath;
         std::wstring romPath;
+    };
+
+    struct GamepadRemapState
+    {
+        bool active = false;
+        bool wasPausedBeforeRemap = false;
+        std::vector<CoreButtonInfo> targetButtons;
+        size_t currentIndex = 0;
+        InputManager::GamepadMapping pendingMapping{};
+        InputManager::RawGamepadState prevRawState{};
     };
 
     struct AppContext
@@ -53,6 +64,7 @@ namespace
 
         bool isPaused = false;
         bool inMenuLoop = false;
+        GamepadRemapState remap;
 
         LARGE_INTEGER perfFrequency{};
         LARGE_INTEGER nextFrameTick{};
@@ -65,6 +77,14 @@ namespace
         size_t pos = path.find_last_of(L"\\/");
         if (pos == std::wstring::npos) return path;
         return path.substr(pos + 1);
+    }
+
+    std::wstring ExtractFileStem(const std::wstring& path)
+    {
+        std::wstring fileName = ExtractFileName(path);
+        size_t dotPos = fileName.find_last_of(L'.');
+        if (dotPos == std::wstring::npos || dotPos == 0) return fileName;
+        return fileName.substr(0, dotPos);
     }
 
     std::wstring GetSettingsFilePath()
@@ -115,6 +135,57 @@ namespace
         std::wstring iniPath = GetSettingsFilePath();
         WritePrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyCorePath, settings.corePath.c_str(), iniPath.c_str());
         WritePrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyRomPath, settings.romPath.c_str(), iniPath.c_str());
+    }
+
+    std::wstring BuildGamepadSectionName(const std::wstring& corePath)
+    {
+        std::wstring stem = ExtractFileStem(corePath);
+        if (stem.empty()) return std::wstring(kSettingsSectionGamepadPrefix) + L"default";
+        return std::wstring(kSettingsSectionGamepadPrefix) + stem;
+    }
+
+    InputManager::GamepadMapping LoadCoreGamepadMapping(const std::wstring& corePath)
+    {
+        InputManager::GamepadMapping mapping = InputManager::GetDefaultGamepadMapping();
+        if (corePath.empty()) return mapping;
+
+        std::wstring iniPath = GetSettingsFilePath();
+        std::wstring section = BuildGamepadSectionName(corePath);
+        WCHAR buffer[64]{};
+        constexpr DWORD bufferChars = static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0]));
+
+        for (size_t i = 0; i < InputManager::kButtonCount; ++i)
+        {
+            libretro::JoypadButton button = static_cast<libretro::JoypadButton>(i);
+            const WCHAR* keyName = InputManager::GetJoypadButtonKeyName(button);
+            DWORD len = GetPrivateProfileStringW(section.c_str(), keyName, L"", buffer, bufferChars, iniPath.c_str());
+            if (len == 0) continue;
+
+            std::wstring value(buffer, len);
+            GamepadInput parsed = GamepadInput::None;
+            if (InputManager::ParseGamepadInputName(value, parsed))
+            {
+                mapping[i] = parsed;
+            }
+        }
+
+        return mapping;
+    }
+
+    void SaveCoreGamepadMapping(const std::wstring& corePath, const InputManager::GamepadMapping& mapping)
+    {
+        if (corePath.empty()) return;
+
+        std::wstring iniPath = GetSettingsFilePath();
+        std::wstring section = BuildGamepadSectionName(corePath);
+
+        for (size_t i = 0; i < InputManager::kButtonCount; ++i)
+        {
+            libretro::JoypadButton button = static_cast<libretro::JoypadButton>(i);
+            const WCHAR* keyName = InputManager::GetJoypadButtonKeyName(button);
+            const WCHAR* valueName = InputManager::GetGamepadInputName(mapping[i]);
+            WritePrivateProfileStringW(section.c_str(), keyName, valueName, iniPath.c_str());
+        }
     }
 
     std::wstring BuildIdleStatusText()
@@ -169,14 +240,21 @@ namespace
         bool gameLoaded = g_app.core.IsGameLoaded();
 
         UINT loadRomFlag = MF_BYCOMMAND | MF_GRAYED;
-        if (coreLoaded)
+        if (coreLoaded && !g_app.remap.active)
         {
             loadRomFlag = MF_BYCOMMAND | MF_ENABLED;
         }
         EnableMenuItem(menu, IDM_LOAD_ROM, loadRomFlag);
 
+        UINT configureGamepadFlag = MF_BYCOMMAND | MF_GRAYED;
+        if (coreLoaded && !g_app.remap.active)
+        {
+            configureGamepadFlag = MF_BYCOMMAND | MF_ENABLED;
+        }
+        EnableMenuItem(menu, IDM_CONFIGURE_GAMEPAD, configureGamepadFlag);
+
         UINT gameActiveFlag = MF_BYCOMMAND | MF_GRAYED;
-        if (gameLoaded)
+        if (gameLoaded && !g_app.remap.active)
         {
             gameActiveFlag = MF_BYCOMMAND | MF_ENABLED;
         }
@@ -206,6 +284,56 @@ namespace
         QueryPerformanceCounter(&g_app.nextFrameTick);
     }
 
+    void RenderCurrentScreen(HDC hdc, const RECT& clientRect)
+    {
+        if (g_app.remap.active)
+        {
+            const UiStrings& ui = GetUiStrings();
+            std::wstring coreName = g_app.core.GetMetadata().libraryName;
+            if (coreName.empty())
+            {
+                coreName = ExtractFileStem(g_app.core.GetLoadedCorePath());
+            }
+            if (coreName.empty())
+            {
+                coreName = ui.defaultCoreName;
+            }
+
+            std::wstring titleText = std::wstring(ui.remapTitlePrefix) + coreName;
+            std::vector<GamepadMappingRow> rows;
+            rows.reserve(g_app.remap.targetButtons.size());
+
+            for (size_t i = 0; i < g_app.remap.targetButtons.size(); ++i)
+            {
+                const CoreButtonInfo& info = g_app.remap.targetButtons[i];
+                size_t buttonIndex = static_cast<size_t>(info.button);
+
+                GamepadMappingRow row;
+                row.buttonLabel = info.description;
+                if (i < g_app.remap.currentIndex)
+                {
+                    row.isAssigned = true;
+                    row.assignedLabel = InputManager::GetGamepadInputName(g_app.remap.pendingMapping[buttonIndex]);
+                }
+                else if (i == g_app.remap.currentIndex)
+                {
+                    row.isCurrent = true;
+                    row.assignedLabel = ui.remapWaitingText;
+                }
+                else
+                {
+                    row.assignedLabel = InputManager::GetGamepadInputName(g_app.remap.pendingMapping[buttonIndex]);
+                }
+                rows.push_back(row);
+            }
+
+            g_app.video.RenderGamepadMappingScreen(hdc, clientRect, titleText, ui.remapHint, rows);
+            return;
+        }
+
+        g_app.video.Render(hdc, clientRect, BuildIdleStatusText());
+    }
+
     void RenderNow()
     {
         if (g_app.mainWindow == nullptr) return;
@@ -214,7 +342,7 @@ namespace
 
         RECT clientRect{};
         GetClientRect(g_app.mainWindow, &clientRect);
-        g_app.video.Render(hdc, clientRect, BuildIdleStatusText());
+        RenderCurrentScreen(hdc, clientRect);
 
         ReleaseDC(g_app.mainWindow, hdc);
     }
@@ -334,11 +462,15 @@ namespace
                 MessageBoxW(g_app.mainWindow, errorMessage.c_str(), GetUiStrings().errorCoreLoadTitle, MB_OK | MB_ICONERROR);
             }
         }
-        else if (saveSettings)
+        else
         {
-            SessionSettings settings;
-            settings.corePath = dllPath;
-            SaveSessionSettings(settings);
+            g_app.input.SetGamepadMapping(LoadCoreGamepadMapping(dllPath));
+            if (saveSettings)
+            {
+                SessionSettings settings;
+                settings.corePath = dllPath;
+                SaveSessionSettings(settings);
+            }
         }
 
         UpdateWindowTitle();
@@ -499,6 +631,100 @@ namespace
         ResetFrameTimer();
     }
 
+    void FinishGamepadRemap(bool saveAndApply)
+    {
+        if (!g_app.remap.active) return;
+
+        if (saveAndApply)
+        {
+            SaveCoreGamepadMapping(g_app.core.GetLoadedCorePath(), g_app.remap.pendingMapping);
+            g_app.input.SetGamepadMapping(g_app.remap.pendingMapping);
+        }
+
+        bool shouldResume = g_app.core.IsGameLoaded() && !g_app.remap.wasPausedBeforeRemap;
+        g_app.remap.active = false;
+        g_app.remap.targetButtons.clear();
+        g_app.remap.currentIndex = 0;
+        g_app.input.ClearAll();
+
+        if (shouldResume)
+        {
+            g_app.isPaused = false;
+            g_app.audio.Resume();
+            ResetFrameTimer();
+        }
+
+        UpdateWindowTitle();
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
+    void StartGamepadRemap()
+    {
+        if (!g_app.core.IsCoreLoaded()) return;
+        if (g_app.remap.active) return;
+
+        std::vector<CoreButtonInfo> buttons = g_app.core.GetAvailableButtons();
+        if (buttons.empty()) return;
+
+        g_app.remap.wasPausedBeforeRemap = g_app.isPaused;
+        if (g_app.core.IsGameLoaded() && !g_app.isPaused)
+        {
+            g_app.isPaused = true;
+            g_app.audio.Pause();
+        }
+
+        g_app.input.ClearAll();
+        g_app.remap.active = true;
+        g_app.remap.targetButtons = buttons;
+        g_app.remap.currentIndex = 0;
+        g_app.remap.pendingMapping = g_app.input.GetGamepadMapping();
+        g_app.input.PollRawGamepadState(g_app.remap.prevRawState);
+
+        UpdateWindowTitle();
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
+    void StepGamepadRemap()
+    {
+        if (!g_app.remap.active) return;
+
+        InputManager::RawGamepadState currentRaw{};
+        g_app.input.PollRawGamepadState(currentRaw);
+
+        GamepadInput pressedInput = GamepadInput::None;
+        for (size_t i = 1; i < InputManager::kGamepadInputCount; ++i)
+        {
+            if (currentRaw[i] && !g_app.remap.prevRawState[i])
+            {
+                pressedInput = static_cast<GamepadInput>(i);
+                break;
+            }
+        }
+
+        g_app.remap.prevRawState = currentRaw;
+
+        if (pressedInput == GamepadInput::None)
+        {
+            Sleep(16);
+            return;
+        }
+
+        const CoreButtonInfo& target = g_app.remap.targetButtons[g_app.remap.currentIndex];
+        g_app.remap.pendingMapping[static_cast<size_t>(target.button)] = pressedInput;
+        ++g_app.remap.currentIndex;
+
+        if (g_app.remap.currentIndex >= g_app.remap.targetButtons.size())
+        {
+            FinishGamepadRemap(true);
+            return;
+        }
+
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+        Sleep(16);
+    }
+
     void HandleToggleAspectRatio()
     {
         bool nextState = !g_app.video.GetKeepAspectRatio();
@@ -619,7 +845,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
         if (!running) break;
 
-        if (g_app.core.IsGameLoaded() && !g_app.isPaused && !g_app.inMenuLoop)
+        if (g_app.remap.active && !g_app.inMenuLoop)
+        {
+            StepGamepadRemap();
+        }
+        else if (g_app.core.IsGameLoaded() && !g_app.isPaused && !g_app.inMenuLoop)
         {
             StepEmulation();
         }
@@ -718,6 +948,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             case IDM_RESET:
                 HandleReset();
                 break;
+            case IDM_CONFIGURE_GAMEPAD:
+                StartGamepadRemap();
+                break;
             case IDM_KEEP_ASPECT:
                 HandleToggleAspectRatio();
                 break;
@@ -741,10 +974,19 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_KEYDOWN:
+        if (g_app.remap.active)
+        {
+            if (wParam == VK_ESCAPE)
+            {
+                FinishGamepadRemap(false);
+            }
+            break;
+        }
         g_app.input.OnKeyDown(wParam);
         break;
 
     case WM_KEYUP:
+        if (g_app.remap.active) break;
         g_app.input.OnKeyUp(wParam);
         break;
 
@@ -779,7 +1021,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             HDC hdc = BeginPaint(hWnd, &ps);
             RECT clientRect{};
             GetClientRect(hWnd, &clientRect);
-            g_app.video.Render(hdc, clientRect, BuildIdleStatusText());
+            RenderCurrentScreen(hdc, clientRect);
             EndPaint(hWnd, &ps);
         }
         break;

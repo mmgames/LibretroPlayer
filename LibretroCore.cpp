@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "LibretroCore.h"
 
+#include <array>
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
@@ -22,6 +23,49 @@ namespace
         target = reinterpret_cast<FuncType>(address);
         return true;
     }
+
+    const WCHAR* GetDefaultButtonName(libretro::JoypadButton button)
+    {
+        switch (button)
+        {
+        case libretro::JoypadButton::Up: return L"Up";
+        case libretro::JoypadButton::Down: return L"Down";
+        case libretro::JoypadButton::Left: return L"Left";
+        case libretro::JoypadButton::Right: return L"Right";
+        case libretro::JoypadButton::A: return L"A";
+        case libretro::JoypadButton::B: return L"B";
+        case libretro::JoypadButton::X: return L"X";
+        case libretro::JoypadButton::Y: return L"Y";
+        case libretro::JoypadButton::L: return L"L";
+        case libretro::JoypadButton::R: return L"R";
+        case libretro::JoypadButton::L2: return L"L2";
+        case libretro::JoypadButton::R2: return L"R2";
+        case libretro::JoypadButton::L3: return L"L3";
+        case libretro::JoypadButton::R3: return L"R3";
+        case libretro::JoypadButton::Start: return L"Start";
+        case libretro::JoypadButton::Select: return L"Select";
+        default: return L"Unknown";
+        }
+    }
+
+    const std::array<libretro::JoypadButton, InputManager::kButtonCount> kOrderedButtons = {
+        libretro::JoypadButton::Up,
+        libretro::JoypadButton::Down,
+        libretro::JoypadButton::Left,
+        libretro::JoypadButton::Right,
+        libretro::JoypadButton::A,
+        libretro::JoypadButton::B,
+        libretro::JoypadButton::X,
+        libretro::JoypadButton::Y,
+        libretro::JoypadButton::L,
+        libretro::JoypadButton::R,
+        libretro::JoypadButton::L2,
+        libretro::JoypadButton::R2,
+        libretro::JoypadButton::L3,
+        libretro::JoypadButton::R3,
+        libretro::JoypadButton::Start,
+        libretro::JoypadButton::Select,
+    };
 
     std::wstring ExtractDirectoryPath(const std::wstring& filePath)
     {
@@ -94,6 +138,7 @@ bool LibretroCore::LoadCore(const std::wstring& dllPath, std::wstring& errorMess
     s_activeInstance = this;
     m_pixelFormat = libretro::PixelFormat::RGB01555;
     m_variables.clear();
+    m_inputButtons.clear();
 
     m_functions.setEnvironment(&LibretroCore::EnvironmentCallback);
     m_functions.setVideoRefresh(&LibretroCore::VideoRefreshCallback);
@@ -142,6 +187,7 @@ void LibretroCore::UnloadCore()
     m_avInfo = libretro::SystemAvInfo{};
     m_pixelFormat = libretro::PixelFormat::RGB01555;
     m_variables.clear();
+    m_inputButtons.clear();
     m_dllPath.clear();
     m_dllPathUtf8.clear();
 }
@@ -347,6 +393,38 @@ const std::wstring& LibretroCore::GetLoadedCorePath() const
 const std::wstring& LibretroCore::GetLoadedRomPath() const
 {
     return m_romPath;
+}
+
+std::vector<CoreButtonInfo> LibretroCore::GetAvailableButtons() const
+{
+    if (!m_inputButtons.empty())
+    {
+        std::vector<CoreButtonInfo> ordered;
+        ordered.reserve(m_inputButtons.size());
+        for (libretro::JoypadButton button : kOrderedButtons)
+        {
+            for (const CoreButtonInfo& info : m_inputButtons)
+            {
+                if (info.button == button)
+                {
+                    ordered.push_back(info);
+                    break;
+                }
+            }
+        }
+        if (!ordered.empty()) return ordered;
+    }
+
+    std::vector<CoreButtonInfo> defaults;
+    defaults.reserve(kOrderedButtons.size());
+    for (libretro::JoypadButton button : kOrderedButtons)
+    {
+        CoreButtonInfo info;
+        info.button = button;
+        info.description = GetDefaultButtonName(button);
+        defaults.push_back(info);
+    }
+    return defaults;
 }
 
 double LibretroCore::GetTargetFps() const
@@ -584,8 +662,36 @@ bool LibretroCore::HandleEnvironment(unsigned int cmd, void* data)
         *static_cast<int*>(data) = 1 | 2;
         return true;
 
-    case libretro::EnvironmentCommand::SetPerformanceLevel:
     case libretro::EnvironmentCommand::SetInputDescriptors:
+        if (data == nullptr) return true;
+        {
+            m_inputButtons.clear();
+            std::array<bool, InputManager::kButtonCount> seen{};
+            const libretro::InputDescriptor* desc = static_cast<const libretro::InputDescriptor*>(data);
+            while (desc->description != nullptr)
+            {
+                bool isPort0Joypad = (desc->port == 0) &&
+                    (desc->device == static_cast<unsigned int>(libretro::DeviceType::Joypad)) &&
+                    (desc->index == 0) &&
+                    (desc->id < InputManager::kButtonCount);
+                if (isPort0Joypad && !seen[desc->id])
+                {
+                    seen[desc->id] = true;
+                    CoreButtonInfo info;
+                    info.button = static_cast<libretro::JoypadButton>(desc->id);
+                    info.description = Utf8ToWide(desc->description);
+                    if (info.description.empty())
+                    {
+                        info.description = GetDefaultButtonName(info.button);
+                    }
+                    m_inputButtons.push_back(info);
+                }
+                ++desc;
+            }
+        }
+        return true;
+
+    case libretro::EnvironmentCommand::SetPerformanceLevel:
     case libretro::EnvironmentCommand::SetControllerInfo:
     case libretro::EnvironmentCommand::SetSupportNoGame:
     case libretro::EnvironmentCommand::SetSupportAchievements:

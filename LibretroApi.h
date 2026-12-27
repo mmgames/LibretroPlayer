@@ -139,6 +139,15 @@ namespace libretro
         const char* meta;
     };
 
+    struct InputDescriptor
+    {
+        unsigned int port;
+        unsigned int device;
+        unsigned int index;
+        unsigned int id;
+        const char* description;
+    };
+
     struct Variable
     {
         const char* key;

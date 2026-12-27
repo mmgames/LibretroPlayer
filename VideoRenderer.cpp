@@ -7,6 +7,10 @@ namespace
 {
     constexpr COLORREF kIdleBackgroundColor = RGB(245, 245, 245);
     constexpr COLORREF kIdleTextColor = RGB(45, 45, 45);
+    constexpr COLORREF kMutedTextColor = RGB(115, 115, 115);
+    constexpr COLORREF kHighlightRowColor = RGB(220, 235, 252);
+    constexpr COLORREF kHighlightTextColor = RGB(20, 20, 20);
+    constexpr COLORREF kDividerColor = RGB(210, 210, 210);
     constexpr COLORREF kGameBackgroundColor = RGB(0, 0, 0);
 
     inline uint32_t ConvertRgb565ToXrgb8888(uint16_t pixel)
@@ -269,5 +273,122 @@ void VideoRenderer::RenderIdleScreen(HDC hdc, const RECT& clientRect, const std:
     RECT textRect = clientRect;
     DrawTextW(hdc, statusText.c_str(), static_cast<int>(statusText.size()), &textRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+    SelectObject(hdc, oldFont);
+}
+
+void VideoRenderer::RenderGamepadMappingScreen(
+    HDC hdc,
+    const RECT& clientRect,
+    const std::wstring& titleText,
+    const std::wstring& hintText,
+    const std::vector<GamepadMappingRow>& rows) const
+{
+    FillRect(hdc, &clientRect, m_idleBackgroundBrush);
+
+    int width = clientRect.right - clientRect.left;
+    int height = clientRect.bottom - clientRect.top;
+    if (width <= 0 || height <= 0) return;
+
+    constexpr int kHorizontalPadding = 28;
+    constexpr int kTopPadding = 20;
+    constexpr int kBottomPadding = 16;
+    constexpr int kHeaderHeight = 46;
+    constexpr int kMaxRowHeight = 28;
+    constexpr int kMinRowHeight = 16;
+
+    HGDIOBJ oldFont = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
+    SetBkMode(hdc, TRANSPARENT);
+
+    RECT titleRect = {
+        clientRect.left + kHorizontalPadding,
+        clientRect.top + kTopPadding,
+        clientRect.right - kHorizontalPadding,
+        clientRect.top + kTopPadding + 22
+    };
+    SetTextColor(hdc, kHighlightTextColor);
+    DrawTextW(hdc, titleText.c_str(), static_cast<int>(titleText.size()), &titleRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    RECT hintRect = {
+        clientRect.left + kHorizontalPadding,
+        titleRect.bottom + 2,
+        clientRect.right - kHorizontalPadding,
+        titleRect.bottom + 22
+    };
+    SetTextColor(hdc, kMutedTextColor);
+    DrawTextW(hdc, hintText.c_str(), static_cast<int>(hintText.size()), &hintRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    int listTop = clientRect.top + kTopPadding + kHeaderHeight;
+    int listBottom = clientRect.bottom - kBottomPadding;
+
+    HPEN dividerPen = CreatePen(PS_SOLID, 1, kDividerColor);
+    HGDIOBJ oldPen = SelectObject(hdc, dividerPen);
+    MoveToEx(hdc, clientRect.left + kHorizontalPadding, listTop - 4, nullptr);
+    LineTo(hdc, clientRect.right - kHorizontalPadding, listTop - 4);
+    SelectObject(hdc, oldPen);
+    DeleteObject(dividerPen);
+
+    if (rows.empty() || listBottom <= listTop)
+    {
+        SelectObject(hdc, oldFont);
+        return;
+    }
+
+    int availableHeight = listBottom - listTop;
+    int rowHeight = availableHeight / static_cast<int>(rows.size());
+    if (rowHeight > kMaxRowHeight)
+    {
+        rowHeight = kMaxRowHeight;
+    }
+    if (rowHeight < kMinRowHeight)
+    {
+        rowHeight = kMinRowHeight;
+    }
+
+    HBRUSH highlightBrush = CreateSolidBrush(kHighlightRowColor);
+
+    int contentLeft = clientRect.left + kHorizontalPadding;
+    int contentRight = clientRect.right - kHorizontalPadding;
+    int valueColumnLeft = contentLeft + (contentRight - contentLeft) / 2;
+
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        const GamepadMappingRow& row = rows[i];
+        int rowTop = listTop + static_cast<int>(i) * rowHeight;
+        int rowBottom = rowTop + rowHeight;
+        if (rowTop >= listBottom) break;
+
+        RECT rowRect = { contentLeft, rowTop, contentRight, rowBottom };
+        if (row.isCurrent)
+        {
+            FillRect(hdc, &rowRect, highlightBrush);
+            SetTextColor(hdc, kHighlightTextColor);
+        }
+        else if (row.isAssigned)
+        {
+            SetTextColor(hdc, kIdleTextColor);
+        }
+        else
+        {
+            SetTextColor(hdc, kMutedTextColor);
+        }
+
+        std::wstring labelText = row.buttonLabel;
+        if (row.isCurrent)
+        {
+            labelText = L"> " + labelText;
+        }
+        else
+        {
+            labelText = L"  " + labelText;
+        }
+
+        RECT labelRect = { contentLeft + 6, rowTop, valueColumnLeft - 8, rowBottom };
+        DrawTextW(hdc, labelText.c_str(), static_cast<int>(labelText.size()), &labelRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+        RECT valueRect = { valueColumnLeft, rowTop, contentRight - 6, rowBottom };
+        DrawTextW(hdc, row.assignedLabel.c_str(), static_cast<int>(row.assignedLabel.size()), &valueRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    DeleteObject(highlightBrush);
     SelectObject(hdc, oldFont);
 }

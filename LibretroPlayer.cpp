@@ -523,6 +523,22 @@ namespace
         }
         CheckMenuItem(menu, IDM_VSYNC, vsyncCheck);
 
+        UINT rotateCheckedId = IDM_ROTATE_0;
+        VideoRotation rotation = g_app.video.GetRotation();
+        if (rotation == VideoRotation::Deg90)
+        {
+            rotateCheckedId = IDM_ROTATE_90;
+        }
+        else if (rotation == VideoRotation::Deg180)
+        {
+            rotateCheckedId = IDM_ROTATE_180;
+        }
+        else if (rotation == VideoRotation::Deg270)
+        {
+            rotateCheckedId = IDM_ROTATE_270;
+        }
+        CheckMenuRadioItem(menu, IDM_ROTATE_0, IDM_ROTATE_270, rotateCheckedId, MF_BYCOMMAND);
+
         UpdateRecentMenus();
         DrawMenuBar(g_app.mainWindow);
     }
@@ -996,6 +1012,13 @@ namespace
         UpdateMenuState();
     }
 
+    void HandleSetRotation(VideoRotation rotation)
+    {
+        g_app.video.SetRotation(rotation);
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
     void HandleShowControls()
     {
         const UiStrings& ui = GetUiStrings();
@@ -1282,6 +1305,18 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 break;
             case IDM_VSYNC:
                 HandleToggleVsync();
+                break;
+            case IDM_ROTATE_0:
+                HandleSetRotation(VideoRotation::Deg0);
+                break;
+            case IDM_ROTATE_90:
+                HandleSetRotation(VideoRotation::Deg90);
+                break;
+            case IDM_ROTATE_180:
+                HandleSetRotation(VideoRotation::Deg180);
+                break;
+            case IDM_ROTATE_270:
+                HandleSetRotation(VideoRotation::Deg270);
                 break;
             case IDM_CONTROLS:
                 HandleShowControls();

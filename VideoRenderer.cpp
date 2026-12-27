@@ -92,6 +92,16 @@ bool VideoRenderer::GetIntegerScale() const
     return m_integerScale;
 }
 
+void VideoRenderer::SetRotation(VideoRotation rotation)
+{
+    m_rotation = rotation;
+}
+
+VideoRotation VideoRenderer::GetRotation() const
+{
+    return m_rotation;
+}
+
 void VideoRenderer::UpdateFrame(const void* data, unsigned int width, unsigned int height, size_t pitch, libretro::PixelFormat format)
 {
     if (data == nullptr || width == 0 || height == 0) return;
@@ -170,13 +180,17 @@ void VideoRenderer::Render(HDC hdc, const RECT& clientRect, const std::wstring& 
         return;
     }
 
-    RECT destRect = CalculateDestinationRect(clientRect);
+    unsigned int displayWidth = 0;
+    unsigned int displayHeight = 0;
+    const uint32_t* displayPixels = BuildDisplayPixels(displayWidth, displayHeight);
+
+    RECT destRect = CalculateDestinationRect(clientRect, displayWidth, displayHeight);
     FillLetterbox(hdc, clientRect, destRect);
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = static_cast<LONG>(m_width);
-    bmi.bmiHeader.biHeight = -static_cast<LONG>(m_height);
+    bmi.bmiHeader.biWidth = static_cast<LONG>(displayWidth);
+    bmi.bmiHeader.biHeight = -static_cast<LONG>(displayHeight);
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -190,24 +204,85 @@ void VideoRenderer::Render(HDC hdc, const RECT& clientRect, const std::wstring& 
         destRect.bottom - destRect.top,
         0,
         0,
-        static_cast<int>(m_width),
-        static_cast<int>(m_height),
-        m_pixels.data(),
+        static_cast<int>(displayWidth),
+        static_cast<int>(displayHeight),
+        displayPixels,
         &bmi,
         DIB_RGB_COLORS,
         SRCCOPY);
 }
 
-RECT VideoRenderer::CalculateDestinationRect(const RECT& clientRect) const
+const uint32_t* VideoRenderer::BuildDisplayPixels(unsigned int& outWidth, unsigned int& outHeight) const
+{
+    if (m_rotation == VideoRotation::Deg0)
+    {
+        outWidth = m_width;
+        outHeight = m_height;
+        return m_pixels.data();
+    }
+
+    size_t requiredPixels = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
+    if (m_rotatedPixels.size() != requiredPixels)
+    {
+        m_rotatedPixels.resize(requiredPixels);
+    }
+
+    if (m_rotation == VideoRotation::Deg90)
+    {
+        outWidth = m_height;
+        outHeight = m_width;
+        for (unsigned int y = 0; y < m_height; ++y)
+        {
+            const uint32_t* srcRow = m_pixels.data() + (static_cast<size_t>(y) * m_width);
+            unsigned int dstX = m_height - 1 - y;
+            for (unsigned int x = 0; x < m_width; ++x)
+            {
+                m_rotatedPixels[static_cast<size_t>(x) * outWidth + dstX] = srcRow[x];
+            }
+        }
+        return m_rotatedPixels.data();
+    }
+
+    if (m_rotation == VideoRotation::Deg180)
+    {
+        outWidth = m_width;
+        outHeight = m_height;
+        for (unsigned int y = 0; y < m_height; ++y)
+        {
+            const uint32_t* srcRow = m_pixels.data() + (static_cast<size_t>(y) * m_width);
+            uint32_t* dstRow = m_rotatedPixels.data() + (static_cast<size_t>(m_height - 1 - y) * outWidth);
+            for (unsigned int x = 0; x < m_width; ++x)
+            {
+                dstRow[m_width - 1 - x] = srcRow[x];
+            }
+        }
+        return m_rotatedPixels.data();
+    }
+
+    outWidth = m_height;
+    outHeight = m_width;
+    for (unsigned int y = 0; y < m_height; ++y)
+    {
+        const uint32_t* srcRow = m_pixels.data() + (static_cast<size_t>(y) * m_width);
+        for (unsigned int x = 0; x < m_width; ++x)
+        {
+            unsigned int dstY = m_width - 1 - x;
+            m_rotatedPixels[static_cast<size_t>(dstY) * outWidth + y] = srcRow[x];
+        }
+    }
+    return m_rotatedPixels.data();
+}
+
+RECT VideoRenderer::CalculateDestinationRect(const RECT& clientRect, unsigned int frameWidth, unsigned int frameHeight) const
 {
     int clientWidth = clientRect.right - clientRect.left;
     int clientHeight = clientRect.bottom - clientRect.top;
     if (clientWidth <= 0 || clientHeight <= 0) return clientRect;
 
-    if (m_integerScale && m_width > 0 && m_height > 0)
+    if (m_integerScale && frameWidth > 0 && frameHeight > 0)
     {
-        int scaleX = clientWidth / static_cast<int>(m_width);
-        int scaleY = clientHeight / static_cast<int>(m_height);
+        int scaleX = clientWidth / static_cast<int>(frameWidth);
+        int scaleY = clientHeight / static_cast<int>(frameHeight);
         int scale = scaleX;
         if (scaleY < scale)
         {
@@ -215,8 +290,8 @@ RECT VideoRenderer::CalculateDestinationRect(const RECT& clientRect) const
         }
         if (scale >= 1)
         {
-            int drawWidth = static_cast<int>(m_width) * scale;
-            int drawHeight = static_cast<int>(m_height) * scale;
+            int drawWidth = static_cast<int>(frameWidth) * scale;
+            int drawHeight = static_cast<int>(frameHeight) * scale;
             int offsetX = clientRect.left + (clientWidth - drawWidth) / 2;
             int offsetY = clientRect.top + (clientHeight - drawHeight) / 2;
 
@@ -237,6 +312,11 @@ RECT VideoRenderer::CalculateDestinationRect(const RECT& clientRect) const
         targetAspect = static_cast<float>(m_width) / static_cast<float>(m_height);
     }
     if (targetAspect <= 0.0f) return clientRect;
+
+    if (m_rotation == VideoRotation::Deg90 || m_rotation == VideoRotation::Deg270)
+    {
+        targetAspect = 1.0f / targetAspect;
+    }
 
     float windowAspect = static_cast<float>(clientWidth) / static_cast<float>(clientHeight);
     int drawWidth = clientWidth;

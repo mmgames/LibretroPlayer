@@ -504,6 +504,13 @@ namespace
         }
         CheckMenuItem(menu, IDM_KEEP_ASPECT, aspectCheck);
 
+        UINT integerScaleCheck = MF_BYCOMMAND | MF_UNCHECKED;
+        if (g_app.video.GetIntegerScale())
+        {
+            integerScaleCheck = MF_BYCOMMAND | MF_CHECKED;
+        }
+        CheckMenuItem(menu, IDM_INTEGER_SCALE, integerScaleCheck);
+
         UpdateRecentMenus();
         DrawMenuBar(g_app.mainWindow);
     }
@@ -964,6 +971,14 @@ namespace
         InvalidateRect(g_app.mainWindow, nullptr, FALSE);
     }
 
+    void HandleToggleIntegerScale()
+    {
+        bool nextState = !g_app.video.GetIntegerScale();
+        g_app.video.SetIntegerScale(nextState);
+        UpdateMenuState();
+        InvalidateRect(g_app.mainWindow, nullptr, FALSE);
+    }
+
     void HandleShowControls()
     {
         const UiStrings& ui = GetUiStrings();
@@ -1228,6 +1243,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 break;
             case IDM_KEEP_ASPECT:
                 HandleToggleAspectRatio();
+                break;
+            case IDM_INTEGER_SCALE:
+                HandleToggleIntegerScale();
                 break;
             case IDM_CONTROLS:
                 HandleShowControls();

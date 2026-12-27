@@ -82,6 +82,16 @@ bool VideoRenderer::GetKeepAspectRatio() const
     return m_keepAspectRatio;
 }
 
+void VideoRenderer::SetIntegerScale(bool integerScale)
+{
+    m_integerScale = integerScale;
+}
+
+bool VideoRenderer::GetIntegerScale() const
+{
+    return m_integerScale;
+}
+
 void VideoRenderer::UpdateFrame(const void* data, unsigned int width, unsigned int height, size_t pitch, libretro::PixelFormat format)
 {
     if (data == nullptr || width == 0 || height == 0) return;
@@ -193,6 +203,31 @@ RECT VideoRenderer::CalculateDestinationRect(const RECT& clientRect) const
     int clientWidth = clientRect.right - clientRect.left;
     int clientHeight = clientRect.bottom - clientRect.top;
     if (clientWidth <= 0 || clientHeight <= 0) return clientRect;
+
+    if (m_integerScale && m_width > 0 && m_height > 0)
+    {
+        int scaleX = clientWidth / static_cast<int>(m_width);
+        int scaleY = clientHeight / static_cast<int>(m_height);
+        int scale = scaleX;
+        if (scaleY < scale)
+        {
+            scale = scaleY;
+        }
+        if (scale >= 1)
+        {
+            int drawWidth = static_cast<int>(m_width) * scale;
+            int drawHeight = static_cast<int>(m_height) * scale;
+            int offsetX = clientRect.left + (clientWidth - drawWidth) / 2;
+            int offsetY = clientRect.top + (clientHeight - drawHeight) / 2;
+
+            RECT result{};
+            result.left = offsetX;
+            result.top = offsetY;
+            result.right = offsetX + drawWidth;
+            result.bottom = offsetY + drawHeight;
+            return result;
+        }
+    }
 
     if (!m_keepAspectRatio) return clientRect;
 

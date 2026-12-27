@@ -28,6 +28,8 @@ public:
     void SetGeometry(const libretro::GameGeometry& geometry);
     void SetKeepAspectRatio(bool keepAspectRatio);
     bool GetKeepAspectRatio() const;
+    void SetIntegerScale(bool integerScale);
+    bool GetIntegerScale() const;
 
     void UpdateFrame(const void* data, unsigned int width, unsigned int height, size_t pitch, libretro::PixelFormat format);
     void ClearFrame();
@@ -51,6 +53,7 @@ private:
     unsigned int m_height = 0;
     float m_aspectRatio = 0.0f;
     bool m_keepAspectRatio = true;
+    bool m_integerScale = false;
 
     HBRUSH m_idleBackgroundBrush = nullptr;
     HBRUSH m_gameBackgroundBrush = nullptr;

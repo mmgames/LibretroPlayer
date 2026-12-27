@@ -38,6 +38,8 @@ namespace
     constexpr const WCHAR* kSettingsSectionGamepadPrefix = L"GamepadMapping.";
     constexpr const WCHAR* kLibretroDllDownloadUrl = L"https://buildbot.libretro.com/nightly/windows/x86_64/latest/";
     constexpr size_t kMaxRecentItems = 10;
+    constexpr double kSleepThresholdMs = 3.0;
+    constexpr LONGLONG kMaxCatchUpFrames = 1;
 
     struct SessionSettings
     {
@@ -1069,26 +1071,30 @@ namespace
         {
             LONGLONG remainingTicks = g_app.nextFrameTick.QuadPart - now.QuadPart;
             double remainingMs = (static_cast<double>(remainingTicks) * 1000.0) / static_cast<double>(g_app.perfFrequency.QuadPart);
-            if (remainingMs >= 2.0)
+            if (remainingMs >= kSleepThresholdMs)
             {
                 Sleep(1);
+                return;
             }
-            else
+
+            while (now.QuadPart < g_app.nextFrameTick.QuadPart)
             {
-                Sleep(0);
+                YieldProcessor();
+                QueryPerformanceCounter(&now);
             }
-            return;
         }
+
+        double targetFps = g_app.core.GetTargetFps();
+        double rawFrameTicks = static_cast<double>(g_app.perfFrequency.QuadPart) / targetFps;
+        LONGLONG frameTicks = static_cast<LONGLONG>(rawFrameTicks + 0.5);
 
         g_app.core.RunFrame();
         RenderNow();
 
-        double targetFps = g_app.core.GetTargetFps();
-        LONGLONG frameTicks = static_cast<LONGLONG>(static_cast<double>(g_app.perfFrequency.QuadPart) / targetFps);
         g_app.nextFrameTick.QuadPart += frameTicks;
 
         QueryPerformanceCounter(&now);
-        if (now.QuadPart - g_app.nextFrameTick.QuadPart > frameTicks * 3)
+        if (now.QuadPart - g_app.nextFrameTick.QuadPart > frameTicks * kMaxCatchUpFrames)
         {
             g_app.nextFrameTick.QuadPart = now.QuadPart + frameTicks;
         }

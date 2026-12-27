@@ -7,6 +7,7 @@
 
 #include <commdlg.h>
 #include <cwctype>
+#include <dwmapi.h>
 #include <mmsystem.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -20,6 +21,7 @@
 #include "VideoRenderer.h"
 
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "winmm.lib")
 
@@ -73,6 +75,7 @@ namespace
 
         bool isPaused = false;
         bool inMenuLoop = false;
+        bool vsyncEnabled = false;
         GamepadRemapState remap;
 
         std::vector<std::wstring> recentCores;
@@ -510,6 +513,13 @@ namespace
             integerScaleCheck = MF_BYCOMMAND | MF_CHECKED;
         }
         CheckMenuItem(menu, IDM_INTEGER_SCALE, integerScaleCheck);
+
+        UINT vsyncCheck = MF_BYCOMMAND | MF_UNCHECKED;
+        if (g_app.vsyncEnabled)
+        {
+            vsyncCheck = MF_BYCOMMAND | MF_CHECKED;
+        }
+        CheckMenuItem(menu, IDM_VSYNC, vsyncCheck);
 
         UpdateRecentMenus();
         DrawMenuBar(g_app.mainWindow);
@@ -979,6 +989,13 @@ namespace
         InvalidateRect(g_app.mainWindow, nullptr, FALSE);
     }
 
+    void HandleToggleVsync()
+    {
+        g_app.vsyncEnabled = !g_app.vsyncEnabled;
+        ResetFrameTimer();
+        UpdateMenuState();
+    }
+
     void HandleShowControls()
     {
         const UiStrings& ui = GetUiStrings();
@@ -1033,6 +1050,18 @@ namespace
 
     void StepEmulation()
     {
+        if (g_app.vsyncEnabled)
+        {
+            HRESULT flushResult = DwmFlush();
+            if (SUCCEEDED(flushResult))
+            {
+                g_app.core.RunFrame();
+                RenderNow();
+                ResetFrameTimer();
+                return;
+            }
+        }
+
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
 
@@ -1246,6 +1275,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 break;
             case IDM_INTEGER_SCALE:
                 HandleToggleIntegerScale();
+                break;
+            case IDM_VSYNC:
+                HandleToggleVsync();
                 break;
             case IDM_CONTROLS:
                 HandleShowControls();

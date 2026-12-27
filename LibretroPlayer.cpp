@@ -744,6 +744,7 @@ namespace
         }
         else
         {
+            g_app.core.LoadState();
             ResetFrameTimer();
             if (saveSettings)
             {
@@ -768,10 +769,7 @@ namespace
         if (!LoadCoreFromPath(settings.corePath, false, false)) return;
 
         if (!FileExists(settings.romPath)) return;
-        if (!LoadRomFromPath(settings.romPath, false, false)) return;
-
-        g_app.core.LoadState();
-        ResetFrameTimer();
+        LoadRomFromPath(settings.romPath, false, false);
     }
 
     void HandleLoadCore()

@@ -31,13 +31,22 @@ namespace
     constexpr const WCHAR* kSettingsSectionRecent = L"Recent";
     constexpr const WCHAR* kSettingsKeyCorePath = L"CorePath";
     constexpr const WCHAR* kSettingsKeyRomPath = L"RomPath";
+    constexpr const WCHAR* kSettingsSectionRecentCores = L"RecentCores";
+    constexpr const WCHAR* kSettingsSectionRecentRoms = L"RecentRoms";
     constexpr const WCHAR* kSettingsSectionGamepadPrefix = L"GamepadMapping.";
     constexpr const WCHAR* kLibretroDllDownloadUrl = L"https://buildbot.libretro.com/nightly/windows/x86_64/latest/";
+    constexpr size_t kMaxRecentItems = 10;
 
     struct SessionSettings
     {
         std::wstring corePath;
         std::wstring romPath;
+    };
+
+    struct RecentRomEntry
+    {
+        std::wstring romPath;
+        std::wstring corePath;
     };
 
     struct GamepadRemapState
@@ -65,6 +74,11 @@ namespace
         bool isPaused = false;
         bool inMenuLoop = false;
         GamepadRemapState remap;
+
+        std::vector<std::wstring> recentCores;
+        std::vector<RecentRomEntry> recentRoms;
+        HMENU recentCoresMenu = nullptr;
+        HMENU recentRomsMenu = nullptr;
 
         LARGE_INTEGER perfFrequency{};
         LARGE_INTEGER nextFrameTick{};
@@ -135,6 +149,147 @@ namespace
         std::wstring iniPath = GetSettingsFilePath();
         WritePrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyCorePath, settings.corePath.c_str(), iniPath.c_str());
         WritePrivateProfileStringW(kSettingsSectionRecent, kSettingsKeyRomPath, settings.romPath.c_str(), iniPath.c_str());
+    }
+
+    bool PathsEqual(const std::wstring& lhs, const std::wstring& rhs)
+    {
+        return _wcsicmp(lhs.c_str(), rhs.c_str()) == 0;
+    }
+
+    std::vector<std::wstring> LoadRecentCores()
+    {
+        std::vector<std::wstring> items;
+        std::wstring iniPath = GetSettingsFilePath();
+        WCHAR buffer[MAX_PATH * 4]{};
+        constexpr DWORD bufferChars = static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0]));
+
+        for (size_t i = 0; i < kMaxRecentItems; ++i)
+        {
+            std::wstring key = L"Core" + std::to_wstring(i);
+            DWORD len = GetPrivateProfileStringW(kSettingsSectionRecentCores, key.c_str(), L"", buffer, bufferChars, iniPath.c_str());
+            if (len == 0) continue;
+            items.emplace_back(buffer, len);
+        }
+
+        return items;
+    }
+
+    void SaveRecentCores(const std::vector<std::wstring>& items)
+    {
+        std::wstring iniPath = GetSettingsFilePath();
+        WritePrivateProfileStringW(kSettingsSectionRecentCores, nullptr, nullptr, iniPath.c_str());
+
+        size_t count = items.size();
+        if (count > kMaxRecentItems)
+        {
+            count = kMaxRecentItems;
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            std::wstring key = L"Core" + std::to_wstring(i);
+            WritePrivateProfileStringW(kSettingsSectionRecentCores, key.c_str(), items[i].c_str(), iniPath.c_str());
+        }
+    }
+
+    std::vector<RecentRomEntry> LoadRecentRoms()
+    {
+        std::vector<RecentRomEntry> items;
+        std::wstring iniPath = GetSettingsFilePath();
+        WCHAR buffer[MAX_PATH * 4]{};
+        constexpr DWORD bufferChars = static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0]));
+
+        for (size_t i = 0; i < kMaxRecentItems; ++i)
+        {
+            std::wstring romKey = L"Rom" + std::to_wstring(i);
+            DWORD romLen = GetPrivateProfileStringW(kSettingsSectionRecentRoms, romKey.c_str(), L"", buffer, bufferChars, iniPath.c_str());
+            if (romLen == 0) continue;
+
+            std::wstring romPath(buffer, romLen);
+            std::wstring coreKey = L"Core" + std::to_wstring(i);
+            DWORD coreLen = GetPrivateProfileStringW(kSettingsSectionRecentRoms, coreKey.c_str(), L"", buffer, bufferChars, iniPath.c_str());
+            std::wstring corePath;
+            if (coreLen > 0)
+            {
+                corePath.assign(buffer, coreLen);
+            }
+
+            RecentRomEntry entry;
+            entry.romPath = romPath;
+            entry.corePath = corePath;
+            items.push_back(entry);
+        }
+
+        return items;
+    }
+
+    void SaveRecentRoms(const std::vector<RecentRomEntry>& items)
+    {
+        std::wstring iniPath = GetSettingsFilePath();
+        WritePrivateProfileStringW(kSettingsSectionRecentRoms, nullptr, nullptr, iniPath.c_str());
+
+        size_t count = items.size();
+        if (count > kMaxRecentItems)
+        {
+            count = kMaxRecentItems;
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            std::wstring romKey = L"Rom" + std::to_wstring(i);
+            std::wstring coreKey = L"Core" + std::to_wstring(i);
+            WritePrivateProfileStringW(kSettingsSectionRecentRoms, romKey.c_str(), items[i].romPath.c_str(), iniPath.c_str());
+            WritePrivateProfileStringW(kSettingsSectionRecentRoms, coreKey.c_str(), items[i].corePath.c_str(), iniPath.c_str());
+        }
+    }
+
+    void AddRecentCore(const std::wstring& corePath)
+    {
+        if (corePath.empty()) return;
+
+        for (auto it = g_app.recentCores.begin(); it != g_app.recentCores.end(); )
+        {
+            if (PathsEqual(*it, corePath))
+            {
+                it = g_app.recentCores.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        g_app.recentCores.insert(g_app.recentCores.begin(), corePath);
+        if (g_app.recentCores.size() > kMaxRecentItems)
+        {
+            g_app.recentCores.resize(kMaxRecentItems);
+        }
+        SaveRecentCores(g_app.recentCores);
+    }
+
+    void AddRecentRom(const std::wstring& romPath, const std::wstring& corePath)
+    {
+        if (romPath.empty()) return;
+
+        for (auto it = g_app.recentRoms.begin(); it != g_app.recentRoms.end(); )
+        {
+            if (PathsEqual(it->romPath, romPath))
+            {
+                it = g_app.recentRoms.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        RecentRomEntry entry;
+        entry.romPath = romPath;
+        entry.corePath = corePath;
+        g_app.recentRoms.insert(g_app.recentRoms.begin(), entry);
+        if (g_app.recentRoms.size() > kMaxRecentItems)
+        {
+            g_app.recentRoms.resize(kMaxRecentItems);
+        }
+        SaveRecentRoms(g_app.recentRoms);
     }
 
     std::wstring BuildGamepadSectionName(const std::wstring& corePath)
@@ -230,6 +385,79 @@ namespace
         SetWindowTextW(g_app.mainWindow, title.c_str());
     }
 
+    void ClearMenuItems(HMENU menu)
+    {
+        if (menu == nullptr) return;
+        int count = GetMenuItemCount(menu);
+        for (int i = count - 1; i >= 0; --i)
+        {
+            RemoveMenu(menu, static_cast<UINT>(i), MF_BYPOSITION);
+        }
+    }
+
+    void InitializeRecentMenus()
+    {
+        if (g_app.mainWindow == nullptr) return;
+        HMENU menuBar = GetMenu(g_app.mainWindow);
+        if (menuBar == nullptr) return;
+        HMENU fileMenu = GetSubMenu(menuBar, 0);
+        if (fileMenu == nullptr) return;
+
+        g_app.recentCoresMenu = CreatePopupMenu();
+        g_app.recentRomsMenu = CreatePopupMenu();
+        if (g_app.recentCoresMenu == nullptr || g_app.recentRomsMenu == nullptr) return;
+
+        const UiStrings& ui = GetUiStrings();
+        InsertMenuW(fileMenu, IDM_EXIT, MF_BYCOMMAND | MF_POPUP, reinterpret_cast<UINT_PTR>(g_app.recentCoresMenu), ui.menuRecentCores);
+        InsertMenuW(fileMenu, IDM_EXIT, MF_BYCOMMAND | MF_POPUP, reinterpret_cast<UINT_PTR>(g_app.recentRomsMenu), ui.menuRecentRoms);
+        InsertMenuW(fileMenu, IDM_EXIT, MF_BYCOMMAND | MF_SEPARATOR, 0, nullptr);
+    }
+
+    void UpdateRecentMenus()
+    {
+        if (g_app.recentCoresMenu == nullptr || g_app.recentRomsMenu == nullptr) return;
+
+        const UiStrings& ui = GetUiStrings();
+        UINT itemFlags = MF_STRING | MF_ENABLED;
+        if (g_app.remap.active)
+        {
+            itemFlags = MF_STRING | MF_GRAYED;
+        }
+
+        ClearMenuItems(g_app.recentCoresMenu);
+        if (g_app.recentCores.empty())
+        {
+            AppendMenuW(g_app.recentCoresMenu, MF_STRING | MF_GRAYED, IDM_RECENT_NONE, ui.menuRecentEmpty);
+        }
+        else
+        {
+            for (size_t i = 0; i < g_app.recentCores.size(); ++i)
+            {
+                std::wstring label = std::to_wstring(i + 1) + L". " + ExtractFileName(g_app.recentCores[i]);
+                AppendMenuW(g_app.recentCoresMenu, itemFlags, static_cast<UINT_PTR>(IDM_RECENT_CORE_BASE + i), label.c_str());
+            }
+        }
+
+        ClearMenuItems(g_app.recentRomsMenu);
+        if (g_app.recentRoms.empty())
+        {
+            AppendMenuW(g_app.recentRomsMenu, MF_STRING | MF_GRAYED, IDM_RECENT_NONE, ui.menuRecentEmpty);
+        }
+        else
+        {
+            for (size_t i = 0; i < g_app.recentRoms.size(); ++i)
+            {
+                const RecentRomEntry& entry = g_app.recentRoms[i];
+                std::wstring label = std::to_wstring(i + 1) + L". " + ExtractFileName(entry.romPath);
+                if (!entry.corePath.empty())
+                {
+                    label += L" (" + ExtractFileName(entry.corePath) + L")";
+                }
+                AppendMenuW(g_app.recentRomsMenu, itemFlags, static_cast<UINT_PTR>(IDM_RECENT_ROM_BASE + i), label.c_str());
+            }
+        }
+    }
+
     void UpdateMenuState()
     {
         if (g_app.mainWindow == nullptr) return;
@@ -276,6 +504,7 @@ namespace
         }
         CheckMenuItem(menu, IDM_KEEP_ASPECT, aspectCheck);
 
+        UpdateRecentMenus();
         DrawMenuBar(g_app.mainWindow);
     }
 
@@ -470,6 +699,7 @@ namespace
                 SessionSettings settings;
                 settings.corePath = dllPath;
                 SaveSessionSettings(settings);
+                AddRecentCore(dllPath);
             }
         }
 
@@ -502,6 +732,7 @@ namespace
                 settings.corePath = g_app.core.GetLoadedCorePath();
                 settings.romPath = romPath;
                 SaveSessionSettings(settings);
+                AddRecentRom(romPath, settings.corePath);
             }
         }
 
@@ -739,6 +970,47 @@ namespace
         MessageBoxW(g_app.mainWindow, ui.controlsDialogBody, ui.controlsDialogTitle, MB_OK | MB_ICONINFORMATION);
     }
 
+    void HandleOpenRecentCore(size_t index)
+    {
+        if (g_app.remap.active) return;
+        if (index >= g_app.recentCores.size()) return;
+
+        std::wstring corePath = g_app.recentCores[index];
+        if (!FileExists(corePath))
+        {
+            MessageBoxW(g_app.mainWindow, GetUiStrings().errorRecentCoreNotFound, GetUiStrings().errorCoreLoadTitle, MB_OK | MB_ICONERROR);
+            return;
+        }
+
+        LoadCoreFromPath(corePath, true, true);
+    }
+
+    void HandleOpenRecentRom(size_t index)
+    {
+        if (g_app.remap.active) return;
+        if (index >= g_app.recentRoms.size()) return;
+
+        RecentRomEntry entry = g_app.recentRoms[index];
+        if (!FileExists(entry.romPath))
+        {
+            MessageBoxW(g_app.mainWindow, GetUiStrings().errorRecentRomNotFound, GetUiStrings().errorRomLoadTitle, MB_OK | MB_ICONERROR);
+            return;
+        }
+        if (entry.corePath.empty() || !FileExists(entry.corePath))
+        {
+            MessageBoxW(g_app.mainWindow, GetUiStrings().errorRecentCoreNotFound, GetUiStrings().errorCoreLoadTitle, MB_OK | MB_ICONERROR);
+            return;
+        }
+
+        bool needCoreLoad = !g_app.core.IsCoreLoaded() || !PathsEqual(g_app.core.GetLoadedCorePath(), entry.corePath);
+        if (needCoreLoad)
+        {
+            if (!LoadCoreFromPath(entry.corePath, true, true)) return;
+        }
+
+        LoadRomFromPath(entry.romPath, true, true);
+    }
+
     void HandleDownloadDll()
     {
         ShellExecuteW(g_app.mainWindow, L"open", kLibretroDllDownloadUrl, nullptr, nullptr, SW_SHOWNORMAL);
@@ -911,6 +1183,9 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
     if (hWnd == nullptr) return FALSE;
 
     g_app.mainWindow = hWnd;
+    g_app.recentCores = LoadRecentCores();
+    g_app.recentRoms = LoadRecentRoms();
+    InitializeRecentMenus();
     DragAcceptFiles(hWnd, TRUE);
     UpdateWindowTitle();
     UpdateMenuState();
@@ -964,6 +1239,16 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 DestroyWindow(hWnd);
                 break;
             default:
+                if (wmId >= IDM_RECENT_CORE_BASE && wmId < IDM_RECENT_CORE_BASE + static_cast<int>(kMaxRecentItems))
+                {
+                    HandleOpenRecentCore(static_cast<size_t>(wmId - IDM_RECENT_CORE_BASE));
+                    break;
+                }
+                if (wmId >= IDM_RECENT_ROM_BASE && wmId < IDM_RECENT_ROM_BASE + static_cast<int>(kMaxRecentItems))
+                {
+                    HandleOpenRecentRom(static_cast<size_t>(wmId - IDM_RECENT_ROM_BASE));
+                    break;
+                }
                 return DefWindowProcW(hWnd, message, wParam, lParam);
             }
         }

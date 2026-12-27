@@ -40,6 +40,12 @@ struct UiStrings
     const WCHAR* remapTitlePrefix;
     const WCHAR* remapHint;
     const WCHAR* remapWaitingText;
+
+    const WCHAR* menuRecentCores;
+    const WCHAR* menuRecentRoms;
+    const WCHAR* menuRecentEmpty;
+    const WCHAR* errorRecentCoreNotFound;
+    const WCHAR* errorRecentRomNotFound;
 };
 
 inline UiLanguage DetectOsUiLanguage()
@@ -95,6 +101,12 @@ inline const UiStrings& GetUiStrings()
         L"ゲームパッド割り当て変更: ",
         L"割り当てるゲームパッドのボタンを押してください (ESC: キャンセル)",
         L"ボタンを押してください...",
+
+        L"最近読み込んだコア",
+        L"最近読み込んだROM",
+        L"(なし)",
+        L"履歴のコア DLL が見つかりませんでした。",
+        L"履歴の ROM ファイルが見つかりませんでした。",
     };
 
     static const UiStrings kEnglish = {
@@ -141,6 +153,12 @@ inline const UiStrings& GetUiStrings()
         L"Gamepad Mapping: ",
         L"Press the gamepad button to assign (ESC: Cancel)",
         L"Press a button...",
+
+        L"Recent Cores",
+        L"Recent ROMs",
+        L"(None)",
+        L"The core DLL from history could not be found.",
+        L"The ROM file from history could not be found.",
     };
 
     if (DetectOsUiLanguage() == UiLanguage::Japanese) return kJapanese;

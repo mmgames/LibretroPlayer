@@ -1401,10 +1401,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_DESTROY:
-        if (g_app.core.IsGameLoaded())
-        {
-            g_app.core.SaveState();
-        }
         g_app.core.UnloadCore();
         PostQuitMessage(0);
         break;

@@ -286,6 +286,7 @@ void LibretroCore::UnloadGame()
 {
     if (!m_isGameLoaded) return;
 
+    SaveState();
     SaveSaveRam();
 
     if (m_audioOutput != nullptr)
